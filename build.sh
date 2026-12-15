@@ -117,12 +117,12 @@ echo "Packing fakenews-comics ..."
 # fnpack 将产物写入「进程工作目录」而非 --directory，故先切到 staging 目录
 ( cd "$STAGE" && "$FNPACK" build --directory "$STAGE" )
 
-if [ -f "$STAGE/fakenews-comics.fpk" ]; then
+if [ -f "$STAGE/com.fakenews.comics.fpk" ]; then
     # 产物名带版本：多版本共存时不会互相覆盖，也便于在 NAS 上分辨装的是哪版
-    OUT="$ROOT/fakenews-comics-$VERSION.fpk"
-    mv "$STAGE/fakenews-comics.fpk" "$OUT"
+    OUT="$ROOT/com.fakenews.comics-$VERSION.fpk"
+    mv "$STAGE/com.fakenews.comics.fpk" "$OUT"
     echo "OK -> $OUT ($(stat -c%s "$OUT" 2>/dev/null || stat -f%z "$OUT") bytes, 版本 $VERSION)"
 else
-    echo "ERROR: fakenews-comics.fpk not generated. Check the fnpack output above." >&2
+    echo "ERROR: com.fakenews.comics.fpk not generated. Check the fnpack output above." >&2
     exit 1
 fi

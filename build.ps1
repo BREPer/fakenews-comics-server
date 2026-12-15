@@ -166,17 +166,17 @@ try {
 
 # fnpack 退出码不可靠：成功一般返回 0，个别失败场景也返回 0，因此以产物文件为准；
 # 退出码仅作为诊断信息打印，不作为成败判据。
-$fpk = Join-Path $stage "fakenews-comics.fpk"
+$fpk = Join-Path $stage "com.fakenews.comics.fpk"
 if (-not (Test-Path $fpk)) {
-    Fail "fakenews-comics.fpk 未生成（fnpack 退出码 $packExit，产物应落在 $stage）。请查看上面的 fnpack 输出。"
+    Fail "com.fakenews.comics.fpk 未生成（fnpack 退出码 $packExit，产物应落在 $stage）。请查看上面的 fnpack 输出。"
 }
 # 上架包必须带开发者签名：确认包内存在 META-INF/signature.json，防止误用 --nosign 或旧版 fnpack 打成免签包
 $tarList = & tar -tzf $fpk 2>$null
 if (-not ($tarList -contains "META-INF/signature.json")) {
-    Fail "fakenews-comics.fpk 未包含开发者签名（缺 META-INF/signature.json）。请先执行 fnpack cert import -key <developer.key> -crt <developer.crt> 后重打。"
+    Fail "com.fakenews.comics.fpk 未包含开发者签名（缺 META-INF/signature.json）。请先执行 fnpack cert import -key <developer.key> -crt <developer.crt> 后重打。"
 }
 # 产物名带版本：多版本共存时不会互相覆盖，也便于在 NAS 上分辨装的是哪版
-$target = Join-Path $root "fakenews-comics-$version.fpk"
+$target = Join-Path $root "com.fakenews.comics-$version.fpk"
 Move-Item $fpk $target -Force
 $size = [math]::Round((Get-Item $target).Length / 1MB, 1)
 Write-Host "OK -> $target ($size MB, 版本 $version)"
