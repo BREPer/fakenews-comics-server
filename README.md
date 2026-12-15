@@ -20,7 +20,7 @@
 | 看设计与数据模型 | [docs/实现方案.md](docs/实现方案.md) |
 | 查接口与错误码 | [API 一览](#api-一览) · [错误码约定](#错误码约定) |
 | 所有文档一览 | [文档地图](#文档地图) |
-| Android 客户端 | [fakenews-comics-android](https://github.com/BREPer/fakenews-comics-android) |
+| Android 客户端 | [fakenews-comics-android](https://github.com/BREPer/fakenews-comics-android) · [APK 下载](https://github.com/BREPer/fakenews-comics-android/releases/latest) |
 
 ## 目录
 

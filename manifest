@@ -1,7 +1,7 @@
 appname               = com.fakenews.comics
-version               = 2.1.4
+version               = 2.1.5
 display_name          = 肥牛漫画
-desc                  = 飞牛 NAS 漫画阅读器：扫描本地漫画库（cbz / zip / 文件夹 / pdf / epub），封面网格、题材分类与标签编辑、搜索、四种翻页模式（含拆分双页与双指缩放）沉浸阅读、阅读进度记忆，手机 / 平板 / 桌面全端适配
+desc                  = 飞牛 NAS 自托管漫画阅读器：扫描本地漫画库（cbz / cbr / zip / rar / tar / cbt / pdf / epub 及散图目录），封面网格、题材分类与标签编辑、搜索、四种翻页模式（含拆分双页与双指缩放）沉浸阅读、阅读进度记忆，手机 / 平板 / 桌面全端适配。Android 客户端（APK 下载）：https://github.com/BREPer/fakenews-comics-android/releases/latest
 platform              = x86
 source                = thirdparty
 maintainer            = brep
