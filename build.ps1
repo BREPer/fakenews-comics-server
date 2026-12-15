@@ -149,12 +149,13 @@ Get-ChildItem $stage -Recurse -File | ForEach-Object { Write-Host "  $($_.FullNa
 # ---------- 5. fnpack ----------
 if (-not (Test-Path $fnpack)) {
     New-Item -ItemType Directory -Force -Path $toolDir | Out-Null
-    Write-Host "Downloading fnpack 1.2.3 (windows-amd64) ..."
-    Invoke-WebRequest -Uri "https://static2.fnnas.com/fnpack/fnpack-1.2.3-windows-amd64" -OutFile $fnpack
+    Write-Host "Downloading fnpack 1.3.4 (windows-amd64) ..."
+    Invoke-WebRequest -Uri "https://static2.fnnas.com/fnpack/fnpack-1.3.4-windows-amd64" -OutFile $fnpack
 }
 
 Write-Host "Packing fakenews-comics ..."
 # fnpack 将产物写入「进程工作目录」而非 --directory，故先切到 staging 目录
+# 1.3.x 默认用本机已导入的开发者证书签名；未导入会直接失败（先执行 fnpack cert import）。
 Push-Location $stage
 try {
     & $fnpack build --directory $stage
@@ -168,6 +169,11 @@ try {
 $fpk = Join-Path $stage "fakenews-comics.fpk"
 if (-not (Test-Path $fpk)) {
     Fail "fakenews-comics.fpk 未生成（fnpack 退出码 $packExit，产物应落在 $stage）。请查看上面的 fnpack 输出。"
+}
+# 上架包必须带开发者签名：确认包内存在 META-INF/signature.json，防止误用 --nosign 或旧版 fnpack 打成免签包
+$tarList = & tar -tzf $fpk 2>$null
+if (-not ($tarList -contains "META-INF/signature.json")) {
+    Fail "fakenews-comics.fpk 未包含开发者签名（缺 META-INF/signature.json）。请先执行 fnpack cert import -key <developer.key> -crt <developer.crt> 后重打。"
 }
 # 产物名带版本：多版本共存时不会互相覆盖，也便于在 NAS 上分辨装的是哪版
 $target = Join-Path $root "fakenews-comics-$version.fpk"
