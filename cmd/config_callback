@@ -7,6 +7,9 @@
 # 注意：脚本必须保持 LF 行尾（fnOS 在 Linux 上跑 bash，CRLF 会语法报错）。
 
 COMPOSE_DIR="${TRIM_APPDEST}/docker"
+# 固定合法的 compose 项目名（同 config/resource 的 docker-project、既有容器标签）。
+# 不可用 $TRIM_APPNAME：manifest.appname 含点号（com.fakenews.comics）会被 docker compose 拒绝。
+COMPOSE_PROJECT="fakenews-comics"
 
 # 用户在设置页修改了漫画目录 / 端口：刷新应用根 .env 与 docker/.env 两份副本。
 # 取值：本次向导字段（wizard_*）> 旧字段名（COMIC_ROOT / APP_PORT，<=2.1.2）> 现有 .env > 缺省值。
@@ -50,9 +53,8 @@ if [ -d "${COMPOSE_DIR}" ]; then
     [ -n "$ENV_ROOT" ] && export wizard_comic_root="$ENV_ROOT"
     [ -n "$ENV_PORT" ] && export wizard_port="$ENV_PORT"
     [ -n "${TRIM_PKGVAR:-}" ] && export TRIM_PKGVAR
-    [ -n "${TRIM_APPNAME:-}" ] && export TRIM_APPNAME
     [ -n "${TRIM_APPDEST:-}" ] && export TRIM_APPDEST
-    if ! docker compose -p "$TRIM_APPNAME" up -d --force-recreate 2>&1; then
+    if ! docker compose -p "$COMPOSE_PROJECT" up -d --force-recreate 2>&1; then
         echo "容器重建失败，将在应用重启时重试" >"${TRIM_TEMP_LOGFILE}"
     fi
 fi

@@ -17,12 +17,17 @@ set -u
 
 COMPOSE_DIR="$(dirname "${TRIM_APPDEST}/docker/docker-compose.yaml")"
 CONTAINER_NAME="fakenews-comics"
+# Docker Compose 项目名只能含小写字母、数字、- 和 _，不能用含点号的 $TRIM_APPNAME。
+# manifest.appname 是 com.fakenews.comics 时 `docker compose -p "$TRIM_APPNAME"` 会直接报
+# invalid project name 并以 1 退出 → 应用中心判定异常 → APP_CRASH 反复停用（2.1.4/2.1.5 踩过）。
+# 固定为与 config/resource 的 docker-project、既有容器 compose 标签一致的合法名称。
+COMPOSE_PROJECT="fakenews-comics"
 
-# compose 项目下是否有 running 状态的容器
+# 容器是否处于 running 状态（直接 inspect 容器名，不依赖 compose 项目名解析）
 is_docker_running() {
     local RUNNING
-    RUNNING=$(docker compose -p "$TRIM_APPNAME" ps --format '{{.State}}' 2>/dev/null | grep -ci 'running')
-    [ "$RUNNING" -gt 0 ]
+    RUNNING=$(docker inspect -f '{{.State.Running}}' "$CONTAINER_NAME" 2>/dev/null)
+    [ "$RUNNING" = "true" ]
 }
 
 # 现有容器 /comics 的宿主机挂载源（无容器/无该挂载时输出空）
@@ -73,13 +78,12 @@ ensure_containers_created() {
     [ -n "$W_ROOT" ] && export wizard_comic_root="$W_ROOT"
     [ -n "$W_PORT" ] && export wizard_port="$W_PORT"
     [ -n "${TRIM_PKGVAR:-}" ] && export TRIM_PKGVAR
-    [ -n "${TRIM_APPNAME:-}" ] && export TRIM_APPNAME
     [ -n "${TRIM_APPDEST:-}" ] && export TRIM_APPDEST
     [ -z "${TZ:-}" ] && [ -f "${TRIM_APPDEST}/.env" ] && TZ="$(sed -n 's/^TZ=//p' "${TRIM_APPDEST}/.env" | head -n 1)" && export TZ
 
     local EXISTS
-    EXISTS=$(docker compose -p "$TRIM_APPNAME" ps -a --format '{{.Name}}' 2>/dev/null | wc -l)
-    if [ "$EXISTS" -gt 0 ]; then
+    EXISTS=$(docker inspect -f '{{.Id}}' "$CONTAINER_NAME" 2>/dev/null)
+    if [ -n "$EXISTS" ]; then
         # 守卫式 reconcile：旧版本容器可能仍挂在宿主机默认 /comics（升级前 compose
         # 引用的是自定义变量，fnOS 替换不到）。挂载源与期望不符时强制重建。
         local DESIRED="${W_ROOT:-/comics}"
@@ -88,7 +92,7 @@ ensure_containers_created() {
         ACTUAL="$(container_comic_source)"
         ACTUAL="${ACTUAL%/}"
         if [ -n "$ACTUAL" ] && [ "$ACTUAL" != "$DESIRED" ]; then
-            if ! docker compose -p "$TRIM_APPNAME" up -d --force-recreate 2>&1; then
+            if ! docker compose -p "$COMPOSE_PROJECT" up -d --force-recreate 2>&1; then
                 echo "容器重建失败（漫画目录挂载 ${ACTUAL} -> ${DESIRED} 未生效）" >"${TRIM_TEMP_LOGFILE}"
                 return 1
             fi
@@ -96,8 +100,8 @@ ensure_containers_created() {
         return 0
     fi
 
-    echo "running: docker compose -p $TRIM_APPNAME up -d"
-    if ! docker compose -p "$TRIM_APPNAME" up -d 2>&1; then
+    echo "running: docker compose -p $COMPOSE_PROJECT up -d"
+    if ! docker compose -p "$COMPOSE_PROJECT" up -d 2>&1; then
         echo "Docker compose 创建容器失败" >"${TRIM_TEMP_LOGFILE}"
         return 1
     fi
