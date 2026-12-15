@@ -8,7 +8,7 @@
             },
             {
                 "type": "text",
-                "field": "APP_PORT",
+                "field": "wizard_port",
                 "label": "Web 访问端口",
                 "initValue": "2233",
                 "helpText": "Web 界面的访问端口号，取值范围 1—65535。安装完成后可通过 http://NAS的IP:端口 访问。",
@@ -25,7 +25,7 @@
             },
             {
                 "type": "text",
-                "field": "COMIC_ROOT",
+                "field": "wizard_comic_root",
                 "label": "漫画根目录",
                 "initValue": "/vol1/1000/comics",
                 "helpText": "存放漫画的目录绝对路径（例如 /vol1/1000/comics）。该目录会以只读方式挂载到应用内，应用不会修改你的漫画文件。",

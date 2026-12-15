@@ -31,11 +31,13 @@ ensure_containers_created() {
     # 仅在当前环境确实带有向导字段时才兜底生成，避免把 COMIC_ROOT 错写成容器内的 /comics。
     gen_env_if_missing() {
         local f="$1"
-        if [ ! -f "$f" ] && { [ -n "${COMIC_ROOT:-}" ] || [ -n "${APP_PORT:-}" ]; }; then
+        local W_ROOT="${wizard_comic_root:-${COMIC_ROOT:-}}"
+        local W_PORT="${wizard_port:-${APP_PORT:-}}"
+        if [ ! -f "$f" ] && { [ -n "$W_ROOT" ] || [ -n "$W_PORT" ]; }; then
             {
                 echo "# 由 cmd/main 兜底生成"
-                [ -n "${COMIC_ROOT:-}" ] && echo "COMIC_ROOT=${COMIC_ROOT}"
-                [ -n "${APP_PORT:-}" ] && echo "APP_PORT=${APP_PORT}"
+                [ -n "$W_ROOT" ] && echo "COMIC_ROOT=${W_ROOT}"
+                [ -n "$W_PORT" ] && echo "APP_PORT=${W_PORT}"
                 [ -n "${TRIM_PKGVAR:-}" ] && echo "TRIM_PKGVAR=${TRIM_PKGVAR}"
                 echo "TZ=${TZ:-$(cat /etc/timezone 2>/dev/null || echo 'Asia/Shanghai')}"
             } >"$f" 2>/dev/null

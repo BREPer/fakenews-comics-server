@@ -20,6 +20,8 @@ mkdir -p "${TRIM_PKGVAR}/data/db"
 mkdir -p "${TRIM_PKGVAR}/data/cache"
 
 # 持久化向导收集的环境变量，供 docker-compose.yaml 的 ${COMIC_ROOT}/${APP_PORT}/${TRIM_PKGVAR}/${TZ} 替换。
+# 向导字段（wizard_port / wizard_comic_root）与旧字段名（APP_PORT / COMIC_ROOT）都认，
+# 写入 .env 时统一落成 compose 消费的键名。
 # 关键：fnOS 对 docker-project 是通过 `docker compose -f <应用根>/docker/docker-compose.yaml up` 调用的
 # （CWD = 应用根 ${TRIM_APPDEST}），compose 只会在 CWD（应用根）自动加载 .env，不会去 docker/ 子目录找。
 # 所以 .env 必须写在应用根；同时再写一份到 docker/ 子目录兼容「cd docker 再 up」的实现
@@ -29,8 +31,8 @@ TZ_VAL="${TZ:-$(cat /etc/timezone 2>/dev/null || echo 'Asia/Shanghai')}"
 write_env() {
     {
         echo "# 由安装回调自动生成，请勿手改；修改漫画目录/端口请在应用设置页操作"
-        echo "COMIC_ROOT=${COMIC_ROOT:-/comics}"
-        echo "APP_PORT=${APP_PORT:-2233}"
+        echo "COMIC_ROOT=${wizard_comic_root:-${COMIC_ROOT:-/comics}}"
+        echo "APP_PORT=${wizard_port:-${APP_PORT:-2233}}"
         echo "TRIM_PKGVAR=${TRIM_PKGVAR}"
         echo "TZ=${TZ_VAL}"
     } >"$1" 2>/dev/null

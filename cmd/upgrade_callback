@@ -1,17 +1,36 @@
 #!/bin/bash
 # 升级后回调：新版本文件就位后执行。
 # 数据库结构迁移由服务端启动时自动执行（db/migrations），此处无需处理。
-# 但需补写 compose 用的 .env（旧版本的安装回调未写，升级流程不会重跑 install_callback），
+# 但需补写/刷新 compose 用的 .env（旧版本的安装回调未写，升级流程不会重跑 install_callback），
 # 否则 cmd/main 运行期 `docker compose up -d` 时 ${COMIC_ROOT} 解析不出来 → 挂载为空 → 目录路径没生效。
+#
+# 升级不重新走安装向导（没有 wizard/upgrade 文件），环境里通常拿不到向导字段。
+# 取值优先级：本次向导字段（wizard_*）> 旧字段名（APP_PORT / COMIC_ROOT）>
+# 现有 .env 里的值 > 缺省值 —— 避免把用户已配置的端口 / 漫画目录冲回默认。
 
 COMPOSE_DIR="$(dirname "${TRIM_APPDEST}/docker/docker-compose.yaml")"
 ENV_FILE="${COMPOSE_DIR}/.env"
-{
-    echo "# 由升级回调自动生成，请勿手改；修改漫画目录/端口请在应用设置页操作"
-    echo "COMIC_ROOT=${COMIC_ROOT:-/comics}"
-    echo "APP_PORT=${APP_PORT:-2233}"
-    echo "TRIM_PKGVAR=${TRIM_PKGVAR}"
-    echo "TZ=${TZ:-$(cat /etc/timezone 2>/dev/null || echo 'Asia/Shanghai')}"
-} >"${ENV_FILE}" 2>/dev/null
+
+OLD_ROOT=""
+OLD_PORT=""
+if [ -f "${ENV_FILE}" ]; then
+    OLD_ROOT="$(sed -n 's/^COMIC_ROOT=//p' "${ENV_FILE}" | head -n 1)"
+    OLD_PORT="$(sed -n 's/^APP_PORT=//p' "${ENV_FILE}" | head -n 1)"
+fi
+ROOT_VAL="${wizard_comic_root:-${COMIC_ROOT:-${OLD_ROOT:-/comics}}}"
+PORT_VAL="${wizard_port:-${APP_PORT:-${OLD_PORT:-2233}}}"
+TZ_VAL="${TZ:-$(cat /etc/timezone 2>/dev/null || echo 'Asia/Shanghai')}"
+
+write_env() {
+    {
+        echo "# 由升级回调自动生成，请勿手改；修改漫画目录/端口请在应用设置页操作"
+        echo "COMIC_ROOT=${ROOT_VAL}"
+        echo "APP_PORT=${PORT_VAL}"
+        echo "TRIM_PKGVAR=${TRIM_PKGVAR}"
+        echo "TZ=${TZ_VAL}"
+    } >"$1" 2>/dev/null
+}
+write_env "${ENV_FILE}"
+[ -n "${TRIM_APPDEST:-}" ] && write_env "${TRIM_APPDEST}/.env"
 
 exit 0

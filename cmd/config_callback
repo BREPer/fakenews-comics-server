@@ -7,18 +7,26 @@
 COMPOSE_DIR="$(dirname "${TRIM_APPDEST}/docker/docker-compose.yaml")"
 
 # 用户在设置页修改了漫画目录 / 端口：先更新持久化 .env，再重建容器让新挂载/映射生效。
-if [ -f "${COMPOSE_DIR}/.env" ]; then
-    # 保留其中的 TRIM_PKGVAR / TZ，仅覆盖可能变化的 COMIC_ROOT / APP_PORT
-    TZ_LINE="$(grep '^TZ=' "${COMPOSE_DIR}/.env" 2>/dev/null)"
-    PKGVAR_LINE="$(grep '^TRIM_PKGVAR=' "${COMPOSE_DIR}/.env" 2>/dev/null)"
+# 应用根 .env（fnOS 自动 compose up 的 CWD）与 docker/ 子目录副本都要刷新；
+# 只改已存在的文件，不存在时 cmd/main 会兜底生成。
+# 取值：向导字段（wizard_*）> 旧字段名（APP_PORT / COMIC_ROOT）> 缺省值；
+# 保留原文件里的 TRIM_PKGVAR / TZ，仅覆盖可能变化的漫画目录 / 端口。
+update_env() {
+    local f="$1"
+    [ -f "$f" ] || return 0
+    local TZ_LINE PKGVAR_LINE
+    TZ_LINE="$(grep '^TZ=' "$f" 2>/dev/null | head -n 1)"
+    PKGVAR_LINE="$(grep '^TRIM_PKGVAR=' "$f" 2>/dev/null | head -n 1)"
     {
         echo "# 由配置回调自动更新，请勿手改"
-        echo "COMIC_ROOT=${COMIC_ROOT:-/comics}"
-        echo "APP_PORT=${APP_PORT:-2233}"
+        echo "COMIC_ROOT=${wizard_comic_root:-${COMIC_ROOT:-/comics}}"
+        echo "APP_PORT=${wizard_port:-${APP_PORT:-2233}}"
         echo "${PKGVAR_LINE}"
         echo "${TZ_LINE}"
-    } >"${COMPOSE_DIR}/.env.tmp" 2>/dev/null && mv -f "${COMPOSE_DIR}/.env.tmp" "${COMPOSE_DIR}/.env"
-fi
+    } >"$f.tmp" 2>/dev/null && mv -f "$f.tmp" "$f"
+}
+update_env "${COMPOSE_DIR}/.env"
+[ -n "${TRIM_APPDEST:-}" ] && update_env "${TRIM_APPDEST}/.env"
 
 if [ -d "${COMPOSE_DIR}" ]; then
     cd "${COMPOSE_DIR}" || exit 0

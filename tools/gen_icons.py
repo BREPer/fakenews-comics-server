@@ -29,7 +29,7 @@ CROP = (0, 0, 1024, 1024)  # 整幅
 SS = 4  # 遮罩超采样倍数
 
 ROUNDED = [
-    ("ICON.PNG", 256),
+    ("ICON.PNG", 64),
     ("ICON_256.PNG", 256),
     ("app/ui/images/icon_48.png", 48),
     ("app/ui/images/icon_64.png", 64),
