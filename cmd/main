@@ -16,6 +16,7 @@
 set -u
 
 COMPOSE_DIR="$(dirname "${TRIM_APPDEST}/docker/docker-compose.yaml")"
+CONTAINER_NAME="fakenews-comics"
 
 # compose 项目下是否有 running 状态的容器
 is_docker_running() {
@@ -24,20 +25,42 @@ is_docker_running() {
     [ "$RUNNING" -gt 0 ]
 }
 
+# 现有容器 /comics 的宿主机挂载源（无容器/无该挂载时输出空）
+container_comic_source() {
+    docker inspect -f '{{range .Mounts}}{{if eq .Destination "/comics"}}{{.Source}}{{end}}{{end}}' "$CONTAINER_NAME" 2>/dev/null
+}
+
 # 确保 compose 中的容器已被创建（不存在则执行 docker compose up -d）
 ensure_containers_created() {
     cd "$COMPOSE_DIR" || return 1
-    # .env 双位置兜底：应用根（fnOS 自动 compose up 的 CWD，必须）+ docker/ 子目录（兼容 cd docker 的实现）。
-    # 仅在当前环境确实带有向导字段时才兜底生成，避免把 COMIC_ROOT 错写成容器内的 /comics。
+
+    # 取值来源：fnOS 注入的向导环境变量 > .env 里的同名键 > 缺省值。
+    # .env 只做兜底（手动 compose / 升级后首次重建），不覆盖本次运行期注入的新值。
+    local W_ROOT="${wizard_comic_root:-}"
+    local W_PORT="${wizard_port:-}"
+    local ENV_ROOT="" ENV_PORT=""
+    for f in "${TRIM_APPDEST}/.env" "${COMPOSE_DIR}/.env"; do
+        [ -f "$f" ] || continue
+        if [ -z "$ENV_ROOT" ]; then
+            ENV_ROOT="$(sed -n 's/^wizard_comic_root=//p' "$f" 2>/dev/null | head -n 1)"
+            [ -z "$ENV_ROOT" ] && ENV_ROOT="$(sed -n 's/^COMIC_ROOT=//p' "$f" 2>/dev/null | head -n 1)"
+        fi
+        if [ -z "$ENV_PORT" ]; then
+            ENV_PORT="$(sed -n 's/^wizard_port=//p' "$f" 2>/dev/null | head -n 1)"
+            [ -z "$ENV_PORT" ] && ENV_PORT="$(sed -n 's/^APP_PORT=//p' "$f" 2>/dev/null | head -n 1)"
+        fi
+    done
+    [ -z "$W_ROOT" ] && W_ROOT="$ENV_ROOT"
+    [ -z "$W_PORT" ] && W_PORT="$ENV_PORT"
+
+    # 仅在确实有值时才兜底生成 .env，避免把漫画目录错写成容器内的 /comics。
     gen_env_if_missing() {
         local f="$1"
-        local W_ROOT="${wizard_comic_root:-${COMIC_ROOT:-}}"
-        local W_PORT="${wizard_port:-${APP_PORT:-}}"
         if [ ! -f "$f" ] && { [ -n "$W_ROOT" ] || [ -n "$W_PORT" ]; }; then
             {
                 echo "# 由 cmd/main 兜底生成"
-                [ -n "$W_ROOT" ] && echo "COMIC_ROOT=${W_ROOT}"
-                [ -n "$W_PORT" ] && echo "APP_PORT=${W_PORT}"
+                [ -n "$W_ROOT" ] && echo "wizard_comic_root=${W_ROOT}"
+                [ -n "$W_PORT" ] && echo "wizard_port=${W_PORT}"
                 [ -n "${TRIM_PKGVAR:-}" ] && echo "TRIM_PKGVAR=${TRIM_PKGVAR}"
                 echo "TZ=${TZ:-$(cat /etc/timezone 2>/dev/null || echo 'Asia/Shanghai')}"
             } >"$f" 2>/dev/null
@@ -45,17 +68,31 @@ ensure_containers_created() {
     }
     gen_env_if_missing "${TRIM_APPDEST}/.env"
     gen_env_if_missing "${COMPOSE_DIR}/.env"
-    # 加载持久化 .env（安装/配置回调写入的 COMIC_ROOT/APP_PORT/TRIM_PKGVAR/TZ），
-    # 让 docker-compose.yaml 的 ${COMIC_ROOT} 等变量替换一定生效。
-    for f in "${TRIM_APPDEST}/.env" "${COMPOSE_DIR}/.env"; do
-        [ -f "$f" ] && { set -a; . "$f"; set +a; }
-    done
+
+    # 让 docker compose 的 ${wizard_*} 替换拿到值。
+    [ -n "$W_ROOT" ] && export wizard_comic_root="$W_ROOT"
+    [ -n "$W_PORT" ] && export wizard_port="$W_PORT"
     [ -n "${TRIM_PKGVAR:-}" ] && export TRIM_PKGVAR
     [ -n "${TRIM_APPNAME:-}" ] && export TRIM_APPNAME
     [ -n "${TRIM_APPDEST:-}" ] && export TRIM_APPDEST
+    [ -z "${TZ:-}" ] && [ -f "${TRIM_APPDEST}/.env" ] && TZ="$(sed -n 's/^TZ=//p' "${TRIM_APPDEST}/.env" | head -n 1)" && export TZ
+
     local EXISTS
     EXISTS=$(docker compose -p "$TRIM_APPNAME" ps -a --format '{{.Name}}' 2>/dev/null | wc -l)
     if [ "$EXISTS" -gt 0 ]; then
+        # 守卫式 reconcile：旧版本容器可能仍挂在宿主机默认 /comics（升级前 compose
+        # 引用的是自定义变量，fnOS 替换不到）。挂载源与期望不符时强制重建。
+        local DESIRED="${W_ROOT:-/comics}"
+        local ACTUAL
+        DESIRED="${DESIRED%/}"
+        ACTUAL="$(container_comic_source)"
+        ACTUAL="${ACTUAL%/}"
+        if [ -n "$ACTUAL" ] && [ "$ACTUAL" != "$DESIRED" ]; then
+            if ! docker compose -p "$TRIM_APPNAME" up -d --force-recreate 2>&1; then
+                echo "容器重建失败（漫画目录挂载 ${ACTUAL} -> ${DESIRED} 未生效）" >"${TRIM_TEMP_LOGFILE}"
+                return 1
+            fi
+        fi
         return 0
     fi
 

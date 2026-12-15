@@ -1,43 +1,54 @@
 #!/bin/bash
 # 配置后回调：用户保存新的环境变量后执行。
 # fnOS 随后会用新配置重启应用（重新执行 cmd/main）。
-# 这里主动重建一次容器，确保新的端口映射 / 漫画目录挂载立即生效
-# （fnOS 重启时 cmd/main 的 `docker compose up -d` 检测到配置变化也会自动重建）。
+# 这里先刷新 .env，再强制重建一次容器，确保新的端口映射 / 漫画目录挂载立即生效
+# （wizard_* 在重建时会由 fnOS 替换进 compose）。
 
 # 注意：脚本必须保持 LF 行尾（fnOS 在 Linux 上跑 bash，CRLF 会语法报错）。
 
-COMPOSE_DIR="$(dirname "${TRIM_APPDEST}/docker/docker-compose.yaml")"
+COMPOSE_DIR="${TRIM_APPDEST}/docker"
 
-# 用户在设置页修改了漫画目录 / 端口：先更新持久化 .env，再重建容器让新挂载/映射生效。
-# 应用根 .env（fnOS 自动 compose up 的 CWD）与 docker/ 子目录副本都要刷新；
-# 只改已存在的文件，不存在时 cmd/main 会兜底生成。
-# 取值：向导字段（wizard_*）> 旧字段名（APP_PORT / COMIC_ROOT）> 该 .env 现有值 > 缺省值。
-# 保留文件里的 TRIM_PKGVAR / TZ，仅覆盖可能变化的漫画目录 / 端口。
+# 用户在设置页修改了漫画目录 / 端口：刷新应用根 .env 与 docker/.env 两份副本。
+# 取值：本次向导字段（wizard_*）> 旧字段名（COMIC_ROOT / APP_PORT，<=2.1.2）> 现有 .env > 缺省值。
+# 保留原有 TRIM_PKGVAR / TZ，仅覆盖可能变化的漫画目录 / 端口。
 update_env() {
     local f="$1"
-    [ -f "$f" ] || return 0
-    local TZ_LINE PKGVAR_LINE OLD_ROOT OLD_PORT
-    TZ_LINE="$(grep '^TZ=' "$f" 2>/dev/null | head -n 1)"
-    PKGVAR_LINE="$(grep '^TRIM_PKGVAR=' "$f" 2>/dev/null | head -n 1)"
-    OLD_ROOT="$(sed -n 's/^COMIC_ROOT=//p' "$f" 2>/dev/null | head -n 1)"
-    OLD_PORT="$(sed -n 's/^APP_PORT=//p' "$f" 2>/dev/null | head -n 1)"
+    local OLD_ROOT="" OLD_PORT="" TZ_LINE="" PKGVAR_LINE=""
+    if [ -f "$f" ]; then
+        TZ_LINE="$(grep '^TZ=' "$f" 2>/dev/null | head -n 1)"
+        PKGVAR_LINE="$(grep '^TRIM_PKGVAR=' "$f" 2>/dev/null | head -n 1)"
+        OLD_ROOT="$(sed -n 's/^wizard_comic_root=//p' "$f" 2>/dev/null | head -n 1)"
+        [ -z "$OLD_ROOT" ] && OLD_ROOT="$(sed -n 's/^COMIC_ROOT=//p' "$f" 2>/dev/null | head -n 1)"
+        OLD_PORT="$(sed -n 's/^wizard_port=//p' "$f" 2>/dev/null | head -n 1)"
+        [ -z "$OLD_PORT" ] && OLD_PORT="$(sed -n 's/^APP_PORT=//p' "$f" 2>/dev/null | head -n 1)"
+    fi
     local ROOT_VAL="${wizard_comic_root:-${COMIC_ROOT:-${OLD_ROOT:-/comics}}}"
     local PORT_VAL="${wizard_port:-${APP_PORT:-${OLD_PORT:-2233}}}"
+    [ -z "$PKGVAR_LINE" ] && [ -n "${TRIM_PKGVAR:-}" ] && PKGVAR_LINE="TRIM_PKGVAR=${TRIM_PKGVAR}"
+    [ -z "$TZ_LINE" ] && TZ_LINE="TZ=${TZ:-$(cat /etc/timezone 2>/dev/null || echo 'Asia/Shanghai')}"
     {
         echo "# 由配置回调自动更新，请勿手改"
-        echo "COMIC_ROOT=${ROOT_VAL}"
-        echo "APP_PORT=${PORT_VAL}"
+        echo "wizard_comic_root=${ROOT_VAL}"
+        echo "wizard_port=${PORT_VAL}"
         echo "${PKGVAR_LINE}"
         echo "${TZ_LINE}"
     } >"$f.tmp" 2>/dev/null && mv -f "$f.tmp" "$f"
 }
-update_env "${COMPOSE_DIR}/.env"
+[ -d "${COMPOSE_DIR}" ] && update_env "${COMPOSE_DIR}/.env"
 [ -n "${TRIM_APPDEST:-}" ] && update_env "${TRIM_APPDEST}/.env"
 
 if [ -d "${COMPOSE_DIR}" ]; then
     cd "${COMPOSE_DIR}" || exit 0
-    # 先加载持久化 .env，再让 fnOS 运行期标准变量（TRIM_*）覆盖，避免路径陈旧
-    if [ -f "${COMPOSE_DIR}/.env" ]; then set -a; . "${COMPOSE_DIR}/.env"; set +a; fi
+    # 让 compose 拿到本次新值：向导字段环境变量 > .env 里的值
+    ENV_ROOT="${wizard_comic_root:-}"
+    ENV_PORT="${wizard_port:-}"
+    if [ -f "${COMPOSE_DIR}/.env" ]; then
+        [ -z "$ENV_ROOT" ] && ENV_ROOT="$(sed -n 's/^wizard_comic_root=//p' "${COMPOSE_DIR}/.env" | head -n 1)"
+        [ -z "$ENV_PORT" ] && ENV_PORT="$(sed -n 's/^wizard_port=//p' "${COMPOSE_DIR}/.env" | head -n 1)"
+        [ -z "${TRIM_PKGVAR:-}" ] && TRIM_PKGVAR="$(sed -n 's/^TRIM_PKGVAR=//p' "${COMPOSE_DIR}/.env" | head -n 1)"
+    fi
+    [ -n "$ENV_ROOT" ] && export wizard_comic_root="$ENV_ROOT"
+    [ -n "$ENV_PORT" ] && export wizard_port="$ENV_PORT"
     [ -n "${TRIM_PKGVAR:-}" ] && export TRIM_PKGVAR
     [ -n "${TRIM_APPNAME:-}" ] && export TRIM_APPNAME
     [ -n "${TRIM_APPDEST:-}" ] && export TRIM_APPDEST

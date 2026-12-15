@@ -1,14 +1,17 @@
 # 肥牛漫画容器编排文件
 # 由 cmd/main 以 `docker compose -p fakenews-comics` 的方式调用。
 #
-# 变量来源：这些变量由 install/config 回调写入 ${TRIM_APPDEST}/.env（及 docker/.env 副本）。
-# fnOS 自动 `docker compose -f <应用根>/docker/docker-compose.yaml up` 时 CWD=应用根，
-# compose 仅在应用根自动加载 .env，从而解析下方 ${...}。各变量均带缺省值兜底，
-# 即便 .env 缺失也不致产生非法挂载规范而安装失败。
-#   APP_PORT     宿主机端口（向导收集，缺省 2233）
-#   COMIC_ROOT   漫画目录（向导收集，挂载到容器内 /comics 只读；缺省 /comics）
-#   TRIM_PKGVAR  应用运行时数据目录（缺省 /var/lib/fakenews-comics）
-#   TZ           时区（缺省 Asia/Shanghai）
+# 变量来源（重要）：
+#   1. fnOS 在（重）建容器时会直接把向导字段替换进 compose —— 所以卷挂载与端口
+#      必须直接引用 ${wizard_comic_root} / ${wizard_port}（字段名见 wizard/install）。
+#      只引用 ${COMIC_ROOT} 这类自定义变量不行：fnOS 的替换环境里没有它们，
+#      会静默回落缺省值（曾导致安装时填的漫画目录不生效，挂载成宿主机 /comics）。
+#   2. 回调脚本同时把同名键写到 ${TRIM_APPDEST}/.env（及 docker/.env），
+#      这样手动 `docker compose up` / 升级后重建也能拿到同样的值。
+#   3. 其余 TRIM_* / TZ 由 fnOS 运行时提供，均带缺省值兜底。
+#   wizard_port        宿主机端口（缺省 2233）
+#   wizard_comic_root  宿主机漫画目录（只读挂载到容器内 /comics；缺省 /comics）
+#   TRIM_PKGVAR        应用运行时数据目录（缺省 /var/lib/fakenews-comics）
 
 services:
   fakenews-comics:
@@ -21,16 +24,18 @@ services:
       dockerfile: Dockerfile
     image: fakenews-comics:latest
     ports:
-      # 宿主机端口来自安装向导（缺省回退 2233），容器内固定 3000
-      - "${APP_PORT:-2233}:3000"
+      # 宿主机端口来自安装向导（字段 wizard_port，缺省回退 2233），容器内固定 3000
+      - "${wizard_port:-2233}:3000"
     environment:
+      # 容器内固定：服务端只认识容器内路径 /comics 与监听端口 3000
       APP_PORT: "3000"
       DATA_DIR: /data
       COMIC_ROOT: /comics
       TZ: "${TZ:-Asia/Shanghai}"
     restart: always
     volumes:
-      # 漫画库：只读挂载，容器内统一可见路径 /comics（COMIC_ROOT 缺省回退 /comics）
-      - ${COMIC_ROOT:-/comics}:/comics:ro
+      # 漫画库：宿主机目录取向导字段 wizard_comic_root，只读挂载到容器内 /comics
+      # （加引号：路径可能含空格/中文）
+      - "${wizard_comic_root:-/comics}:/comics:ro"
       # 应用数据：SQLite（db/fakenews-comics.db）+ 缩略图缓存（cache/）
-      - ${TRIM_PKGVAR:-/var/lib/fakenews-comics}/data:/data
+      - "${TRIM_PKGVAR:-/var/lib/fakenews-comics}/data:/data"
