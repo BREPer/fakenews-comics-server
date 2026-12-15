@@ -115,6 +115,30 @@ Copy-Item (Join-Path $serverGo "Dockerfile") $serverStage
 Copy-Item $outBin "$serverStage\bin\"
 Copy-Item $webDist "$serverStage\web-dist" -Recurse
 
+# ---------- 4b. 文本文件强制 LF（防 CRLF 破坏 Linux 侧脚本） ----------
+# fnOS 在 Linux 上跑 bash：CRLF 的 cmd/* 脚本会直接语法报错，install_callback 失败后
+# 向导填写的漫画根目录 / 端口不会写进 .env，表现就是「安装时填的根目录不生效」。
+# Windows 工作区受 core.autocrlf 影响可能是 CRLF，这里在组装阶段统一转成 LF 并校验。
+$lfFiles = @()
+$lfFiles += Get-ChildItem (Join-Path $stage "cmd") -File
+$lfFiles += Get-ChildItem (Join-Path $stage "wizard") -File
+$lfFiles += Get-ChildItem (Join-Path $stage "config") -File
+$lfFiles += Get-Item (Join-Path $stage "manifest")
+$lfFiles += Get-Item (Join-Path $stage "app\ui\config")
+$lfFiles += Get-Item (Join-Path $stage "app\docker\docker-compose.yaml")
+foreach ($f in $lfFiles) {
+    $t = [System.IO.File]::ReadAllText($f.FullName, [System.Text.Encoding]::UTF8)
+    if ($t.Contains("`r")) {
+        $t = $t.Replace("`r`n", "`n").Replace("`r", "`n")
+        [System.IO.File]::WriteAllText($f.FullName, $t, (New-Object System.Text.UTF8Encoding($false)))
+    }
+    $check = [System.IO.File]::ReadAllText($f.FullName, [System.Text.Encoding]::UTF8)
+    if ($check.Contains("`r") -or $check.StartsWith([string][char]0xFEFF)) {
+        Fail "打包文本文件仍是 CRLF 或含 BOM：$($f.FullName)"
+    }
+}
+Write-Host "行尾校验: $($lfFiles.Count) 个脚本/配置均为 LF（无 BOM）"
+
 Write-Host "Staged package tree:"
 Get-ChildItem $stage -Recurse -File | ForEach-Object { Write-Host "  $($_.FullName.Substring($stage.Length + 1))" }
 

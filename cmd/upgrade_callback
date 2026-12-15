@@ -7,16 +7,24 @@
 # 升级不重新走安装向导（没有 wizard/upgrade 文件），环境里通常拿不到向导字段。
 # 取值优先级：本次向导字段（wizard_*）> 旧字段名（APP_PORT / COMIC_ROOT）>
 # 现有 .env 里的值 > 缺省值 —— 避免把用户已配置的端口 / 漫画目录冲回默认。
+#
+# 注意：脚本必须保持 LF 行尾（fnOS 在 Linux 上跑 bash，CRLF 会语法报错）。
 
 COMPOSE_DIR="$(dirname "${TRIM_APPDEST}/docker/docker-compose.yaml")"
 ENV_FILE="${COMPOSE_DIR}/.env"
+ROOT_ENV_FILE="${TRIM_APPDEST}/.env"
 
 OLD_ROOT=""
 OLD_PORT=""
-if [ -f "${ENV_FILE}" ]; then
-    OLD_ROOT="$(sed -n 's/^COMIC_ROOT=//p' "${ENV_FILE}" | head -n 1)"
-    OLD_PORT="$(sed -n 's/^APP_PORT=//p' "${ENV_FILE}" | head -n 1)"
-fi
+for f in "${ENV_FILE}" "${ROOT_ENV_FILE}"; do
+    [ -f "$f" ] || continue
+    if [ -z "${OLD_ROOT}" ]; then
+        OLD_ROOT="$(sed -n 's/^COMIC_ROOT=//p' "$f" | head -n 1)"
+    fi
+    if [ -z "${OLD_PORT}" ]; then
+        OLD_PORT="$(sed -n 's/^APP_PORT=//p' "$f" | head -n 1)"
+    fi
+done
 ROOT_VAL="${wizard_comic_root:-${COMIC_ROOT:-${OLD_ROOT:-/comics}}}"
 PORT_VAL="${wizard_port:-${APP_PORT:-${OLD_PORT:-2233}}}"
 TZ_VAL="${TZ:-$(cat /etc/timezone 2>/dev/null || echo 'Asia/Shanghai')}"
@@ -30,7 +38,7 @@ write_env() {
         echo "TZ=${TZ_VAL}"
     } >"$1" 2>/dev/null
 }
-write_env "${ENV_FILE}"
-[ -n "${TRIM_APPDEST:-}" ] && write_env "${TRIM_APPDEST}/.env"
+[ -n "${COMPOSE_DIR}" ] && write_env "${ENV_FILE}"
+[ -n "${TRIM_APPDEST}" ] && write_env "${ROOT_ENV_FILE}"
 
 exit 0

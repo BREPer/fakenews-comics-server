@@ -1,5 +1,5 @@
 appname               = fakenews-comics
-version               = 2.1.1
+version               = 2.1.2
 display_name          = 肥牛漫画
 desc                  = 飞牛 NAS 漫画阅读器：扫描本地漫画库（cbz / zip / 文件夹 / pdf / epub），封面网格、题材分类与标签编辑、搜索、四种翻页模式（含拆分双页与双指缩放）沉浸阅读、阅读进度记忆，手机 / 平板 / 桌面全端适配
 platform              = x86

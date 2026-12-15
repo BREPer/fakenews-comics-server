@@ -5,10 +5,18 @@
 #   data/cache/                缩略图与原图缓存
 #
 # 默认漫画库不在此创建：容器首次启动时，服务端发现库表为空且
-# /comics（即向导收集的 COMIC_ROOT）已挂载，会自动创建默认库并扫描。
+# /comics（即向导收集的 wizard_comic_root）已挂载，会自动创建默认库并扫描。
 
 if [ -z "${TRIM_PKGVAR}" ]; then
     echo "TRIM_PKGVAR is not set; cannot prepare application data directory" >"${TRIM_TEMP_LOGFILE}"
+    exit 1
+fi
+
+# 注意：脚本必须保持 LF 行尾。fnOS 在 Linux 上跑 bash，CRLF 会让脚本直接语法报错，
+# 安装回调失败后 .env 不会生成，向导里填的端口/漫画目录就会「不生效」（回落默认值）。
+COMPOSE_DIR="${TRIM_APPDEST}/docker"
+if [ -z "${TRIM_APPDEST}" ] || [ ! -d "${COMPOSE_DIR}" ]; then
+    echo "无法定位应用 compose 目录（TRIM_APPDEST=${TRIM_APPDEST}），无法写入 .env" >"${TRIM_TEMP_LOGFILE}"
     exit 1
 fi
 
@@ -19,28 +27,37 @@ fi
 mkdir -p "${TRIM_PKGVAR}/data/db"
 mkdir -p "${TRIM_PKGVAR}/data/cache"
 
+# 向导字段（wizard_port / wizard_comic_root）优先，旧字段名（APP_PORT / COMIC_ROOT）兼容读取。
+# 写入 .env 时统一落成 compose 消费的键名 COMIC_ROOT / APP_PORT。
+ROOT_VAL="${wizard_comic_root:-${COMIC_ROOT:-/comics}}"
+PORT_VAL="${wizard_port:-${APP_PORT:-2233}}"
+TZ_VAL="${TZ:-$(cat /etc/timezone 2>/dev/null || echo 'Asia/Shanghai')}"
+
 # 持久化向导收集的环境变量，供 docker-compose.yaml 的 ${COMIC_ROOT}/${APP_PORT}/${TRIM_PKGVAR}/${TZ} 替换。
-# 向导字段（wizard_port / wizard_comic_root）与旧字段名（APP_PORT / COMIC_ROOT）都认，
-# 写入 .env 时统一落成 compose 消费的键名。
 # 关键：fnOS 对 docker-project 是通过 `docker compose -f <应用根>/docker/docker-compose.yaml up` 调用的
 # （CWD = 应用根 ${TRIM_APPDEST}），compose 只会在 CWD（应用根）自动加载 .env，不会去 docker/ 子目录找。
 # 所以 .env 必须写在应用根；同时再写一份到 docker/ 子目录兼容「cd docker 再 up」的实现
 # （cmd/main 兜底也会 source 它）。这是修复"安装报 invalid spec :/comics:ro"的核心。
-COMPOSE_DIR="$(dirname "${TRIM_APPDEST}/docker/docker-compose.yaml")"
-TZ_VAL="${TZ:-$(cat /etc/timezone 2>/dev/null || echo 'Asia/Shanghai')}"
 write_env() {
+    local f="$1"
     {
         echo "# 由安装回调自动生成，请勿手改；修改漫画目录/端口请在应用设置页操作"
-        echo "COMIC_ROOT=${wizard_comic_root:-${COMIC_ROOT:-/comics}}"
-        echo "APP_PORT=${wizard_port:-${APP_PORT:-2233}}"
+        echo "COMIC_ROOT=${ROOT_VAL}"
+        echo "APP_PORT=${PORT_VAL}"
         echo "TRIM_PKGVAR=${TRIM_PKGVAR}"
         echo "TZ=${TZ_VAL}"
-    } >"$1" 2>/dev/null
+    } >"$f"
 }
-write_env "${TRIM_APPDEST}/.env"
-write_env "${COMPOSE_DIR}/.env"
+write_env "${TRIM_APPDEST}/.env" || {
+    echo "写入 ${TRIM_APPDEST}/.env 失败，向导填写的漫画目录/端口无法生效" >"${TRIM_TEMP_LOGFILE}"
+    exit 1
+}
+write_env "${COMPOSE_DIR}/.env" || {
+    echo "写入 ${COMPOSE_DIR}/.env 失败，向导填写的漫画目录/端口无法生效" >"${TRIM_TEMP_LOGFILE}"
+    exit 1
+}
 
 echo "Prepared application data directory: ${TRIM_PKGVAR}/data"
-echo "Wrote compose env files: ${TRIM_APPDEST}/.env and ${COMPOSE_DIR}/.env"
+echo "Wrote compose env files (COMIC_ROOT=${ROOT_VAL}, APP_PORT=${PORT_VAL})"
 
 exit 0
