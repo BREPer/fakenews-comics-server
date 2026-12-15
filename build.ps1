@@ -127,13 +127,17 @@ $lfFiles += Get-Item (Join-Path $stage "manifest")
 $lfFiles += Get-Item (Join-Path $stage "app\ui\config")
 $lfFiles += Get-Item (Join-Path $stage "app\docker\docker-compose.yaml")
 foreach ($f in $lfFiles) {
-    $t = [System.IO.File]::ReadAllText($f.FullName, [System.Text.Encoding]::UTF8)
-    if ($t.Contains("`r")) {
+    $raw = [System.IO.File]::ReadAllBytes($f.FullName)
+    $hasCR = [System.Array]::IndexOf($raw, [byte]13) -ge 0
+    if ($hasCR) {
+        $t = [System.Text.Encoding]::UTF8.GetString($raw)
         $t = $t.Replace("`r`n", "`n").Replace("`r", "`n")
         [System.IO.File]::WriteAllText($f.FullName, $t, (New-Object System.Text.UTF8Encoding($false)))
+        $raw = [System.IO.File]::ReadAllBytes($f.FullName)
     }
-    $check = [System.IO.File]::ReadAllText($f.FullName, [System.Text.Encoding]::UTF8)
-    if ($check.Contains("`r") -or $check.StartsWith([string][char]0xFEFF)) {
+    # 按字节判定 BOM：托管字符串的 StartsWith 是区域性比较，会忽略 U+FEFF，误判成「含 BOM」
+    $hasBOM = ($raw.Length -ge 3 -and $raw[0] -eq 0xEF -and $raw[1] -eq 0xBB -and $raw[2] -eq 0xBF)
+    if (([System.Array]::IndexOf($raw, [byte]13) -ge 0) -or $hasBOM) {
         Fail "打包文本文件仍是 CRLF 或含 BOM：$($f.FullName)"
     }
 }
