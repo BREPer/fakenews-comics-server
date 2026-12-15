@@ -1,4 +1,11 @@
-# fnOS / Linux 侧会直接执行的文本文件必须保持 LF（Windows 工作区也不可被 autocrlf 转成 CRLF）
+# 统一换行：源码一律 LF；Windows 脚本保留 CRLF；二进制不做转换
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# fnOS / Linux 侧直接执行的文本文件强制 LF（避免 Windows 检出/编辑带出 CRLF：
+# CRLF 的 cmd/* 脚本在 Linux bash 下会语法报错，install_callback 失败 → .env 不生成）
 cmd/* text eol=lf
 wizard/* text eol=lf
 config/* text eol=lf
@@ -6,6 +13,19 @@ manifest text eol=lf
 app/ui/config text eol=lf
 app/docker/docker-compose.yaml text eol=lf
 *.sh text eol=lf
-*.fpk binary
+
 *.png binary
 *.PNG binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.gif binary
+*.ico binary
+*.ttf binary
+*.otf binary
+*.woff binary
+*.woff2 binary
+*.wasm binary
+*.pdf binary
+*.fpk binary
+*.apk binary
