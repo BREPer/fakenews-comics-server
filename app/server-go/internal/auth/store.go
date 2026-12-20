@@ -50,21 +50,24 @@ func writeSetting(e env.Env, key string, val any) error {
 	return err
 }
 
-// Enabled 是否开启了登录门禁（缺省 false：升级不打断现有用户）。
+// Enabled 是否开启了登录门禁。
+// 缺省 true（未写入 authEnabled 时默认启用）：fnOS 审核要求默认开启登录保护，
+// 且首次访问漫画库前必须先完成账号设置（无凭据时所有业务 API 由 AuthGate 拦为 401）。
+// 用户仍可在设置页显式关闭（对应 settings.authEnabled=false，升级不覆盖用户选择）。
 // 走 3 秒缓存：门禁开启后每个 /api/* 请求都会问一次，直接打 DB 就是每张页图白付一次查询。
 func Enabled(e env.Env) bool {
 	return cachedEnabled(e)
 }
 
-// readEnabled 真正的 DB 读取（Enabled 的缓存底层）。
+// readEnabled 真正的 DB 读取（Enabled 的缓存底层）。键不存在 → 默认 true。
 func readEnabled(e env.Env) bool {
 	raw, ok := readSetting(e, KeyEnabled)
 	if !ok {
-		return false
+		return true
 	}
 	var v bool
 	if err := json.Unmarshal([]byte(raw), &v); err != nil {
-		return false
+		return true
 	}
 	return v
 }

@@ -91,9 +91,9 @@ func testEnv(t *testing.T) env.Env {
 func TestStorePasswordAndSession(t *testing.T) {
 	e := testEnv(t)
 
-	// 初始：未启用、无凭据
-	if Enabled(e) {
-		t.Error("默认应为关闭（升级不打断现有用户）")
+	// 初始：默认启用门禁、尚无凭据（首次访问必须先完成账号设置）
+	if !Enabled(e) {
+		t.Error("默认应为开启（2.1.7 起默认启用登录保护）")
 	}
 	if _, _, _, ok := Credentials(e); ok {
 		t.Error("初始不应有凭据")

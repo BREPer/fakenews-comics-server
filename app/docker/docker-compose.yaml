@@ -16,6 +16,11 @@
 services:
   fakenews-comics:
     container_name: fakenews-comics
+    # 复用 Docker 内置 bridge 网络（不声明顶层 networks）：
+    # 本应用只有单个容器、不需要容器间互访或服务发现，只需要把端口映射到宿主机。
+    # 不写 network_mode 时 docker compose 会自动新建自定义 bridge `<project>_default`，
+    # 额外占用一个 172.x 网段 —— fnOS 审核明确要求复用内置 bridge / trim-default（2.1.7）。
+    network_mode: bridge
     # Go 版服务端：镜像由 app/server-go/Dockerfile 构建，内容只是「COPY 预编译二进制 + 前端产物」。
     # 二进制在打包机交叉编译（CGO_ENABLED=0 GOOS=linux GOARCH=amd64），PDFium 以 WASM 内嵌、
     # 图像缩放用纯 Go，故镜像从 scratch 起、不装任何运行时，现场构建 1~2 秒完成。

@@ -876,7 +876,7 @@ async function main() {
     }
   }
 
-  section('E10 登录保护（单账号门禁，默认关闭）');
+  section('E10 登录保护（单账号门禁，默认开启 + 首次设置账号）');
   // 手工带 cookie 的请求器：Node fetch 不自动存 cookie
   let authCookie = '';
   const aj = async (p, init = {}) => {
@@ -885,8 +885,8 @@ async function main() {
     const r = await fetch(BASE + p, { ...init, headers, redirect: 'manual' });
     const setCookies = r.headers.getSetCookie?.() ?? [];
     for (const sc of setCookies) {
-      const m = /^fn_session=([^;]*)/.exec(sc);
-      if (m) authCookie = m[1] ? `fn_session=${m[1]}` : '';
+      const m = /^fakenews_session=([^;]*)/.exec(sc);
+      if (m) authCookie = m[1] ? `fakenews_session=${m[1]}` : '';
     }
     const text = await r.text();
     let json = null;
@@ -897,16 +897,26 @@ async function main() {
   const jput = (p, body) => aj(p, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) });
 
   const st0 = await aj('/api/auth/status');
-  check('E10 默认不启用登录', st0.json?.data?.enabled === false && st0.json?.data?.hasCredential === false,
+  check('E10 默认启用登录保护且尚无凭据', st0.json?.data?.enabled === true && st0.json?.data?.hasCredential === false,
     JSON.stringify(st0.json?.data));
+  const beforeSetup = await fetch(`${BASE}/api/comics?pageSize=1`);
+  check('E10 首次初始化前业务接口被拦（401）', beforeSetup.status === 401, `status=${beforeSetup.status}`);
 
   const weak = await jput('/api/auth/credentials', { username: 'admin', password: '123' });
   check('E10 弱口令被拒（≥6 位）', weak.status === 400, `status=${weak.status} msg=${weak.json?.message}`);
   const setPw = await jput('/api/auth/credentials', { username: 'admin', password: 'testpass123' });
-  check('E10 设置用户名密码成功', setPw.status === 200, `status=${setPw.status}`);
+  check('E10 首次设置用户名密码成功并自动登录', setPw.status === 200 && !!authCookie,
+    `status=${setPw.status} cookie=${!!authCookie}`);
+  const afterSetup = await aj('/api/comics?pageSize=1');
+  check('E10 设置后即可访问漫画库', afterSetup.status === 200, `status=${afterSetup.status}`);
+  const anonChange = await fetch(`${BASE}/api/auth/credentials`, {
+    method: 'PUT', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: 'hijack-pass' }),
+  });
+  check('E10 已有凭据后改密需登录（匿名 401）', anonChange.status === 401, `status=${anonChange.status}`);
 
   const noCreds = await jput('/api/auth/enabled', { enabled: true });
-  check('E10 有凭据时可开启门禁', noCreds.status === 200 && noCreds.json?.data?.enabled === true,
+  check('E10 有凭据时可保持门禁开启', noCreds.status === 200 && noCreds.json?.data?.enabled === true,
     `status=${noCreds.status}`);
 
   // 未带 cookie 访问受保护接口

@@ -56,6 +56,9 @@ if [ -d "${COMPOSE_DIR}" ]; then
     [ -n "${TRIM_APPDEST:-}" ] && export TRIM_APPDEST
     if ! docker compose -p "$COMPOSE_PROJECT" up -d --force-recreate 2>&1; then
         echo "容器重建失败，将在应用重启时重试" >"${TRIM_TEMP_LOGFILE}"
+    else
+        # 2.1.7 起改用 Docker 内置 bridge：顺手清理旧版 compose 遗留的自定义网络
+        docker network rm "${COMPOSE_PROJECT}_default" >/dev/null 2>&1 || true
     fi
 fi
 

@@ -1,9 +1,11 @@
 // 登录门禁：状态查询、登录、退出、凭据设置、开关，以及 API 层拦截中间件。
 //
 // 边界（与产品约定一致）：
-//   - 默认**不启用**（升级不打断现有用户）；启用后只拦 `/api/*`，
-//     静态资源与 SPA 放行——否则登录页自己都加载不出来
-//   - 豁免：/api/health（容器健康检查）、/api/auth/*（登录本身）
+//   - 默认**启用**（2.1.7 起，fnOS 审核要求）：未写入 authEnabled 视为开启；
+//     首次安装时尚无凭据，先由 /login 完成账号设置（PUT /api/auth/credentials 首次放行），
+//     设置成功即自动登录。用户可在设置页显式关闭（写入 false）。
+//   - 启用后只拦 `/api/*`，静态资源与 SPA 放行——否则登录页自己都加载不出来
+//   - 豁免：/api/health（容器健康检查）、/api/auth/*（登录/首次初始化本身）
 //   - 单账号：进度/收藏/书架仍是全库共享，不做 per-user 隔离
 package routes
 
@@ -281,8 +283,11 @@ func registerAuth(mux *http.ServeMux, e env.Env) {
 			return lib.Errorf(http.StatusTooManyRequests, 4290, "too many failed attempts, try again later")
 		}
 		name, salt, hash, ok := auth.Credentials(e)
-		if !ok || !auth.Enabled(e) {
+		if !auth.Enabled(e) {
 			return lib.BadRequest("login is not enabled")
+		}
+		if !ok {
+			return lib.BadRequest("account setup required")
 		}
 		// 用户名与密码都错时返回同一句话：不泄漏「用户名对不对」
 		if body.Username != name || !auth.VerifyPassword(body.Password, salt, hash) {
@@ -311,12 +316,16 @@ func registerAuth(mux *http.ServeMux, e env.Env) {
 		return nil
 	}))
 
-	// PUT /api/auth/credentials —— 设置/修改用户名密码（首次开启时用）
+	// PUT /api/auth/credentials —— 设置/修改用户名密码
 	mux.HandleFunc("PUT /api/auth/credentials", adapt(func(w http.ResponseWriter, r *http.Request) error {
-		// 已启用时必须先登录（否则任何人都能改密码）
+		// 已启用门禁且已设过凭据时必须先登录（否则任何人都能改密码）。
+		// 但「门禁默认开启 + 尚无凭据」是首次初始化：必须放行，否则没人能完成账号设置，
+		// 整个应用会被永久锁死。凭据一旦写入，此入口立刻需要登录（见上方条件）。
 		if auth.Enabled(e) {
-			if _, ok := currentUser(e, r); !ok {
-				return lib.Errorf(http.StatusUnauthorized, 4010, "login required")
+			if _, _, _, hasCred := auth.Credentials(e); hasCred {
+				if _, ok := currentUser(e, r); !ok {
+					return lib.Errorf(http.StatusUnauthorized, 4010, "login required")
+				}
 			}
 		}
 		var body struct {
@@ -337,6 +346,7 @@ func registerAuth(mux *http.ServeMux, e env.Env) {
 		}
 		logger.Info("credentials updated", "user", strings.TrimSpace(body.Username))
 		// 改密码会踢掉全部会话：给当前请求重新发一张，避免用户改完自己被踢
+		// （首次初始化时同样会在这里拿到会话 → 设完账号即已登录）
 		if auth.Enabled(e) {
 			token, exp, err := auth.CreateSession(e, strings.TrimSpace(body.Username))
 			if err == nil {

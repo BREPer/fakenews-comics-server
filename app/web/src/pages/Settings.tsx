@@ -439,7 +439,7 @@ export default function SettingsPage() {
         </div>
       </section>
 
-      {/* 登录保护：单账号门禁。默认关闭——升级不打断现有用户；开启后所有页面需登录 */}
+      {/* 登录保护：单账号门禁。默认开启（首次访问先设账号），用户可在此显式关闭 */}
       <section>
         <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-500">登录保护</h2>
         <div className="card divide-y divide-ink-800">

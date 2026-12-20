@@ -77,8 +77,15 @@ def main():
     admin = opener()
 
     print("=== 门禁与登录 ===")
+    s, body = call(opener(), "GET", "/api/auth/status")
+    d = body.get("data", {}) if isinstance(body, dict) else {}
+    check("默认启用登录保护且尚无凭据", s == 200 and d.get("enabled") is True and d.get("hasCredential") is False, body)
+    s, _ = call(opener(), "GET", "/api/comics?pageSize=3")
+    check("首次设置前访问业务接口 -> 401", s == 401, s)
     s, _ = call(admin, "PUT", "/api/auth/credentials", {"username": args.user, "password": args.pass1})
-    check("设置凭据", s == 200, s)
+    check("首次设置凭据（并自动登录）", s == 200, s)
+    s, _ = call(admin, "GET", "/api/comics?pageSize=3")
+    check("设置后即可访问业务接口", s == 200, s)
     s, _ = call(admin, "PUT", "/api/auth/enabled", {"enabled": True})
     check("开启门禁", s == 200, s)
     s, _ = call(opener(), "GET", "/api/comics?pageSize=3")

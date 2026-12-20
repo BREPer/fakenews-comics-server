@@ -23,6 +23,12 @@ CONTAINER_NAME="fakenews-comics"
 # 固定为与 config/resource 的 docker-project、既有容器 compose 标签一致的合法名称。
 COMPOSE_PROJECT="fakenews-comics"
 
+# 旧版 compose 自动创建过自定义 bridge `<project>_default`；2.1.7 起改用 Docker 内置 bridge。
+# 重建成功后顺手删掉遗留网络（仍被其它容器占用时 rm 会失败，忽略即可）。
+cleanup_legacy_network() {
+    docker network rm "${COMPOSE_PROJECT}_default" >/dev/null 2>&1 || true
+}
+
 # 容器是否处于 running 状态（直接 inspect 容器名，不依赖 compose 项目名解析）
 is_docker_running() {
     local RUNNING
@@ -96,6 +102,17 @@ ensure_containers_created() {
                 echo "容器重建失败（漫画目录挂载 ${ACTUAL} -> ${DESIRED} 未生效）" >"${TRIM_TEMP_LOGFILE}"
                 return 1
             fi
+            cleanup_legacy_network
+        fi
+        # 网络自愈：旧版容器挂在自定义 bridge `<project>_default`，fnOS 审核要求复用内置 bridge。
+        local NET_MODE
+        NET_MODE=$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$CONTAINER_NAME" 2>/dev/null)
+        if [ "$NET_MODE" = "${COMPOSE_PROJECT}_default" ]; then
+            if ! docker compose -p "$COMPOSE_PROJECT" up -d --force-recreate 2>&1; then
+                echo "容器重建失败（自定义网络 ${NET_MODE} -> bridge 未切换）" >"${TRIM_TEMP_LOGFILE}"
+                return 1
+            fi
+            cleanup_legacy_network
         fi
         return 0
     fi
@@ -105,6 +122,7 @@ ensure_containers_created() {
         echo "Docker compose 创建容器失败" >"${TRIM_TEMP_LOGFILE}"
         return 1
     fi
+    cleanup_legacy_network
     return 0
 }
 

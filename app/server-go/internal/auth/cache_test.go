@@ -87,19 +87,19 @@ func TestAuthCacheEnabledInvalidated(t *testing.T) {
 	if err := SetPassword(e, "admin", "hunter2x"); err != nil {
 		t.Fatalf("SetPassword: %v", err)
 	}
-	if Enabled(e) {
-		t.Fatal("初始应为关闭")
-	}
-	if err := SetEnabled(e, true); err != nil {
-		t.Fatalf("SetEnabled(true): %v", err)
-	}
 	if !Enabled(e) {
-		t.Fatal("开启后应立即为 true（缓存未清）")
+		t.Fatal("初始应为开启（默认启用登录保护）")
 	}
 	if err := SetEnabled(e, false); err != nil {
 		t.Fatalf("SetEnabled(false): %v", err)
 	}
 	if Enabled(e) {
 		t.Fatal("关闭后应立即为 false（缓存未清）")
+	}
+	if err := SetEnabled(e, true); err != nil {
+		t.Fatalf("SetEnabled(true): %v", err)
+	}
+	if !Enabled(e) {
+		t.Fatal("开启后应立即为 true（缓存未清）")
 	}
 }
