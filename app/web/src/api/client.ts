@@ -92,13 +92,23 @@ export const api = {
       body: JSON.stringify({ username, password }),
     }),
   logout: () => request<{ ok: true }>('/auth/logout', { method: 'POST' }),
-  setCredentials: (username: string, password: string) =>
+  setCredentials: (username: string, password: string, currentPassword?: string) =>
     request<{ ok: true }>('/auth/credentials', {
       method: 'PUT',
-      body: JSON.stringify({ username, password }),
+      // currentPassword 只在「门禁关闭且未登录」时用于证明身份（服务端校验）；
+      // 门禁开启且已登录 / 首次初始化时不需要传
+      body: JSON.stringify(
+        currentPassword ? { username, password, currentPassword } : { username, password },
+      ),
     }),
-  setAuthEnabled: (enabled: boolean) =>
-    request<{ enabled: boolean }>('/auth/enabled', { method: 'PUT', body: JSON.stringify({ enabled }) }),
+  setAuthEnabled: (enabled: boolean, currentPassword?: string) =>
+    request<{ enabled: boolean }>('/auth/enabled', {
+      method: 'PUT',
+      // currentPassword 只在「门禁关闭且未登录」时用于证明身份（服务端校验）
+      body: JSON.stringify(
+        currentPassword ? { enabled, currentPassword } : { enabled },
+      ),
+    }),
 
   // ---- 漫画 ----
   listComics: (q: Record<string, unknown>) =>

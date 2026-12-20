@@ -20,4 +20,11 @@ if [ -f "${COMPOSE_DIR}/docker-compose.yaml" ] && command -v docker >/dev/null 2
         || echo "docker compose down 未完成（应用中心会继续尝试停止容器）" >"${TRIM_TEMP_LOGFILE}"
 fi
 
+# 2.1.7 起改用 Docker 内置 bridge，compose 不再声明自定义网络：`down` 不会清掉旧版
+# 遗留的 `<project>_default`（自愈失败或从未触发时仍可能存在），这里显式删一次；
+# 网络不存在或被其它容器占用时 rm 会失败，忽略即可。
+if command -v docker >/dev/null 2>&1; then
+    docker network rm "${COMPOSE_PROJECT}_default" >/dev/null 2>&1 || true
+fi
+
 exit 0

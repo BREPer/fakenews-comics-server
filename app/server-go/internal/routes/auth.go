@@ -10,6 +10,7 @@
 package routes
 
 import (
+	"errors"
 	"net"
 	"net/http"
 	"net/url"
@@ -317,23 +318,35 @@ func registerAuth(mux *http.ServeMux, e env.Env) {
 	}))
 
 	// PUT /api/auth/credentials —— 设置/修改用户名密码
+	//
+	// 权限分三种情形：
+	//   1. 门禁开启 + 已设凭据：必须已登录（否则任何人都能改密码）
+	//   2. 尚无凭据：首次初始化，放行匿名请求（否则没人能建号、整个应用永久锁死）。
+	//      「检查仍无凭据」与写入在同一临界区完成（auth.SetInitialPassword），
+	//      并发首设只有一个成功，其余按未登录拒绝。
+	//   3. 门禁关闭 + 已设凭据：改密仍必须验证身份 —— 有有效会话，或在 body 里带
+	//      currentPassword（按登录同款限流校验）。旧版此处匿名可改密，局域网内任何人
+	//      改掉密码再重新开门禁就能把主人锁在外面；门禁关闭只免「访问业务接口」，
+	//      不免「改掉门禁凭据」。
 	mux.HandleFunc("PUT /api/auth/credentials", adapt(func(w http.ResponseWriter, r *http.Request) error {
-		// 已启用门禁且已设过凭据时必须先登录（否则任何人都能改密码）。
-		// 但「门禁默认开启 + 尚无凭据」是首次初始化：必须放行，否则没人能完成账号设置，
-		// 整个应用会被永久锁死。凭据一旦写入，此入口立刻需要登录（见上方条件）。
-		if auth.Enabled(e) {
-			if _, _, _, hasCred := auth.Credentials(e); hasCred {
-				if _, ok := currentUser(e, r); !ok {
-					return lib.Errorf(http.StatusUnauthorized, 4010, "login required")
-				}
-			}
+		_, _, _, hasCred := auth.Credentials(e)
+		_, authed := currentUser(e, r)
+		if hasCred && auth.Enabled(e) && !authed {
+			return lib.Errorf(http.StatusUnauthorized, 4010, "login required")
 		}
 		var body struct {
-			Username string `json:"username"`
-			Password string `json:"password"`
+			Username        string `json:"username"`
+			Password        string `json:"password"`
+			CurrentPassword string `json:"currentPassword"`
 		}
 		if err := httputil.DecodeJSON(r, &body); err != nil {
 			return lib.BadRequest("invalid json body")
+		}
+		if hasCred && !authed {
+			// 门禁关闭态：用当前密码证明身份（与登录共用失败限流）
+			if err := verifyCurrentPassword(e, r, body.CurrentPassword); err != nil {
+				return err
+			}
 		}
 		if err := auth.ValidateUsername(body.Username); err != nil {
 			return lib.BadRequest("username must be 1-64 characters")
@@ -341,14 +354,25 @@ func registerAuth(mux *http.ServeMux, e env.Env) {
 		if err := auth.ValidatePassword(body.Password); err != nil {
 			return lib.BadRequest(err.Error())
 		}
-		if err := auth.SetPassword(e, strings.TrimSpace(body.Username), body.Password); err != nil {
+		uname := strings.TrimSpace(body.Username)
+		var err error
+		if hasCred {
+			err = auth.SetPassword(e, uname, body.Password)
+		} else {
+			err = auth.SetInitialPassword(e, uname, body.Password)
+		}
+		if err != nil {
+			if errors.Is(err, auth.ErrAlreadyInitialized) {
+				// 并发首设：另一个请求已经建好账号，本请求按「需要登录」拒绝
+				return lib.Errorf(http.StatusUnauthorized, 4010, "login required")
+			}
 			return err
 		}
-		logger.Info("credentials updated", "user", strings.TrimSpace(body.Username))
+		logger.Info("credentials updated", "user", uname)
 		// 改密码会踢掉全部会话：给当前请求重新发一张，避免用户改完自己被踢
 		// （首次初始化时同样会在这里拿到会话 → 设完账号即已登录）
 		if auth.Enabled(e) {
-			token, exp, err := auth.CreateSession(e, strings.TrimSpace(body.Username))
+			token, exp, err := auth.CreateSession(e, uname)
 			if err == nil {
 				setSessionCookie(w, r, token, exp)
 			}
@@ -358,21 +382,33 @@ func registerAuth(mux *http.ServeMux, e env.Env) {
 	}))
 
 	// PUT /api/auth/enabled —— 开关门禁
+	//
+	// 门禁开启时只有已登录会话能操作。门禁关闭时没有会话（关闭会清空全部会话），
+	// 但「重新开启」会直接给请求方补发一张会话 —— 若匿名可用，局域网内任何人都能
+	// 打开门禁、拿到会话；所以已有凭据时要求 body 带 currentPassword 证明身份
+	// （与登录共用失败限流）。
 	mux.HandleFunc("PUT /api/auth/enabled", adapt(func(w http.ResponseWriter, r *http.Request) error {
-		if auth.Enabled(e) {
-			if _, ok := currentUser(e, r); !ok {
-				return lib.Errorf(http.StatusUnauthorized, 4010, "login required")
-			}
+		_, _, _, hasCred := auth.Credentials(e)
+		_, authed := currentUser(e, r)
+		if auth.Enabled(e) && !authed {
+			return lib.Errorf(http.StatusUnauthorized, 4010, "login required")
 		}
 		var body struct {
-			Enabled bool `json:"enabled"`
+			Enabled         bool   `json:"enabled"`
+			CurrentPassword string `json:"currentPassword"`
 		}
 		if err := httputil.DecodeJSON(r, &body); err != nil {
 			return lib.BadRequest("invalid json body")
 		}
+		if hasCred && !authed && body.Enabled {
+			// 门禁关闭态重新开启：会补发会话，必须先证明身份（关闭态下的 false 是无操作）
+			if err := verifyCurrentPassword(e, r, body.CurrentPassword); err != nil {
+				return err
+			}
+		}
 		if body.Enabled {
 			// 没有密码就开门 = 把自己锁在外面，直接拒
-			if _, _, _, ok := auth.Credentials(e); !ok {
+			if !hasCred {
 				return lib.BadRequest("set username and password first")
 			}
 		}
@@ -390,4 +426,24 @@ func registerAuth(mux *http.ServeMux, e env.Env) {
 		httputil.WriteData(w, map[string]any{"enabled": body.Enabled})
 		return nil
 	}))
+}
+
+// verifyCurrentPassword 门禁关闭态下敏感认证操作的身份证明：校验 body 里的当前密码。
+// 与登录共用同一份失败限流（同一 IP 连错 10 次锁 5 分钟），防止绕过登录接口爆破。
+func verifyCurrentPassword(e env.Env, r *http.Request, password string) error {
+	if password == "" {
+		return lib.Errorf(http.StatusUnauthorized, 4010, "login required")
+	}
+	ip := clientIP(r)
+	if !guard.allow(ip) {
+		return lib.Errorf(http.StatusTooManyRequests, 4290, "too many failed attempts, try again later")
+	}
+	_, salt, hash, ok := auth.Credentials(e)
+	if !ok || !auth.VerifyPassword(password, salt, hash) {
+		guard.fail(ip)
+		logger.Warn("auth change rejected: wrong current password", "ip", ip)
+		return lib.BadRequest("current password is incorrect")
+	}
+	guard.reset(ip)
+	return nil
 }

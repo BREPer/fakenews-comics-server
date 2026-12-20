@@ -928,8 +928,8 @@ async function main() {
   const whileOff = await fetch(`${BASE}/api/comics?pageSize=1`);
   check('E10 门禁关闭时业务接口免登录', whileOff.status === 200, `status=${whileOff.status}`);
 
-  // 在关闭态下重新开启门禁（已有凭据）：服务端会给发起方补一张会话
-  const onRes = await jput('/api/auth/enabled', { enabled: true });
+  // 在关闭态下重新开启门禁（已有凭据）：服务端要求带当前密码证明身份，并给发起方补一张会话
+  const onRes = await jput('/api/auth/enabled', { enabled: true, currentPassword: 'testpass123' });
   check('E10 开启门禁并自动获得会话', onRes.status === 200 && onRes.json?.data?.enabled === true && !!authCookie,
     `status=${onRes.status} cookie=${!!authCookie}`);
 

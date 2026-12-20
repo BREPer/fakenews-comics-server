@@ -22,7 +22,7 @@ const SHELL_HOLD_MS = 600;
 /**
  * 登录守卫：门禁开启且未登录时，把任何页面重定向到 /login（并记住来路）。
  *
- * 另外监听 client 层的 `fn:unauthorized` 事件：会话过期时任何接口返回 401，
+ * 另外监听 client 层的 `fakenews:unauthorized` 事件：会话过期时任何接口返回 401，
  * 都会让守卫重新拉一次状态，从而统一跳登录页——避免每个页面各写一遍处理。
  */
 export default function RequireAuth({ children }: { children: React.ReactNode }) {

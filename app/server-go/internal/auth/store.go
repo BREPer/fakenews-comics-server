@@ -6,11 +6,24 @@ package auth
 
 import (
 	"encoding/json"
+	"errors"
+	"sync"
 	"time"
 
 	"fakenews-comics/internal/db"
 	"fakenews-comics/internal/env"
 )
+
+// ErrAlreadyInitialized 凭据已存在：首次初始化（SetInitialPassword）在竞态中失败。
+var ErrAlreadyInitialized = errors.New("credentials already set")
+
+// setPasswordMu 串行化「写凭据」。
+//
+// 首次初始化时路由层会先查一次 hasCredential 再放行匿名请求（否则没人能建号），
+// 检查与写入之间存在窗口：两个并发的 PUT /api/auth/credentials 都能通过检查，
+// 后写覆盖前写（且把先写者的会话踢掉）。把「尚无凭据才允许写入」的复查放进
+// 同一把锁里，保证只有一个首设请求成功，其余按未登录拒绝。
+var setPasswordMu sync.Mutex
 
 // settings 表内部键。
 const (
@@ -106,6 +119,26 @@ func Credentials(e env.Env) (username string, saltHex, hashHex string, ok bool) 
 
 // SetPassword 设置/重置用户名与密码，并踢掉全部旧会话。
 func SetPassword(e env.Env, username, password string) error {
+	setPasswordMu.Lock()
+	defer setPasswordMu.Unlock()
+	return setPasswordLocked(e, username, password)
+}
+
+// SetInitialPassword 首次初始化：仅当尚无凭据时写入用户名与密码。
+//
+// 凭据已存在（含并发首设中后到的一方）时返回 ErrAlreadyInitialized 且不改动任何数据。
+// 与 SetPassword 共用同一把锁，因此「检查无凭据 → 写入」是原子的。
+func SetInitialPassword(e env.Env, username, password string) error {
+	setPasswordMu.Lock()
+	defer setPasswordMu.Unlock()
+	if _, _, _, ok := Credentials(e); ok {
+		return ErrAlreadyInitialized
+	}
+	return setPasswordLocked(e, username, password)
+}
+
+// setPasswordLocked 调用方必须持有 setPasswordMu。
+func setPasswordLocked(e env.Env, username, password string) error {
 	if err := ValidateUsername(username); err != nil {
 		return err
 	}

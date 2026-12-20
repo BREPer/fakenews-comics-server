@@ -76,7 +76,8 @@ export function useLogout() {
 export function useSetCredentials() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { username: string; password: string }) => api.setCredentials(v.username, v.password),
+    mutationFn: (v: { username: string; password: string; currentPassword?: string }) =>
+      api.setCredentials(v.username, v.password, v.currentPassword),
     onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.auth() }),
   });
 }
@@ -85,7 +86,10 @@ export function useSetCredentials() {
 export function useSetAuthEnabled() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (enabled: boolean) => api.setAuthEnabled(enabled),
+    mutationFn: (v: boolean | { enabled: boolean; currentPassword?: string }) =>
+      typeof v === 'boolean'
+        ? api.setAuthEnabled(v)
+        : api.setAuthEnabled(v.enabled, v.currentPassword),
     onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.auth() }),
   });
 }

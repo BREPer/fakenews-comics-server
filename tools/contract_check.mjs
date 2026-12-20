@@ -14,7 +14,7 @@
  * 用法：
  *   node tools/contract_check.mjs                 # 打 http://127.0.0.1:13800
  *   API_BASE=http://host:port node tools/contract_check.mjs
- *   需要鉴权时：API_COOKIE='fc_session=...' 或 API_TOKEN='...' 传入
+ *   需要鉴权时：API_COOKIE='fakenews_session=...' 或 API_TOKEN='...' 传入
  *
  * 前置：有一个跑起来且已扫描出漫画的实例（dev.sh 起的开发实例即可）。
  */
@@ -126,7 +126,7 @@ async function getJson(p) {
     throw new Error(`${p} 返回非 JSON（status=${res.status}）：${text.slice(0, 120)}`);
   }
   if (res.status === 401) {
-    throw new Error(`${p} 401 未授权：该实例开了登录保护，请用 API_COOKIE='fc_session=...' 传入会话`);
+    throw new Error(`${p} 401 未授权：该实例开了登录保护，请用 API_COOKIE='fakenews_session=...' 传入会话`);
   }
   return { status: res.status, json };
 }

@@ -104,16 +104,21 @@ ensure_containers_created() {
             fi
             cleanup_legacy_network
         fi
-        # 网络自愈：旧版容器挂在自定义 bridge `<project>_default`，fnOS 审核要求复用内置 bridge。
+        # 网络自愈：旧版容器挂在自定义 bridge 上（compose 自动建的 `<project>_default`，
+        # 或手工 `docker compose up` 时按目录名派生的网络），fnOS 审核要求复用内置 bridge。
+        # 除 bridge / host / none 以外的任何网络模式都视为漂移，强制重建切回 bridge。
         local NET_MODE
         NET_MODE=$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$CONTAINER_NAME" 2>/dev/null)
-        if [ "$NET_MODE" = "${COMPOSE_PROJECT}_default" ]; then
-            if ! docker compose -p "$COMPOSE_PROJECT" up -d --force-recreate 2>&1; then
-                echo "容器重建失败（自定义网络 ${NET_MODE} -> bridge 未切换）" >"${TRIM_TEMP_LOGFILE}"
-                return 1
-            fi
-            cleanup_legacy_network
-        fi
+        case "$NET_MODE" in
+            ""|bridge|host|none) ;;
+            *)
+                if ! docker compose -p "$COMPOSE_PROJECT" up -d --force-recreate 2>&1; then
+                    echo "容器重建失败（自定义网络 ${NET_MODE} -> bridge 未切换）" >"${TRIM_TEMP_LOGFILE}"
+                    return 1
+                fi
+                cleanup_legacy_network
+                ;;
+        esac
         return 0
     fi
 

@@ -80,10 +80,18 @@ export default function SettingsPage() {
   const [pwdUser, setPwdUser] = useState('');
   const [pwd1, setPwd1] = useState('');
   const [pwd2, setPwd2] = useState('');
+  /** 门禁关闭且未登录时改密，需要先输入当前密码证明身份 */
+  const [pwdCurrent, setPwdCurrent] = useState('');
   const [pwdMsg, setPwdMsg] = useState('');
   /** 保存密码后是否顺手把门禁打开（首次启用走这条） */
   const [enableAfterSave, setEnableAfterSave] = useState(false);
   const isAuthed = !!auth?.authenticated;
+  // 门禁关闭时没有会话（服务端清空），改密必须用当前密码重新证明身份
+  const needCurrentPwd = !!auth?.hasCredential && !auth?.enabled && !isAuthed;
+  /** 门禁关闭且已有凭据时，重新开启前需要输入当前密码证明身份 */
+  const [enablePwd, setEnablePwd] = useState('');
+  const [enablePwdOpen, setEnablePwdOpen] = useState(false);
+  const [enablePwdMsg, setEnablePwdMsg] = useState('');
 
   // 数据备份
   const fileRef = useRef<HTMLInputElement>(null);
@@ -467,11 +475,68 @@ export default function SettingsPage() {
                   setPwdUser((v) => v || 'admin');
                   return;
                 }
+                // 门禁关闭且没有会话：重新开启会补发会话，必须先证明身份
+                if (needCurrentPwd) {
+                  setEnablePwd('');
+                  setEnablePwdMsg('');
+                  setEnablePwdOpen(true);
+                  return;
+                }
                 setAuthEnabled.mutate(true);
               }}
             />
           </Row>
-          <Row label={auth?.hasCredential ? '修改用户名 / 密码' : '设置用户名 / 密码'} hint="至少 6 位；修改后会踢掉其它设备的登录">
+          {enablePwdOpen && (
+            <div className="space-y-2 px-4 py-3">
+              <input
+                type="password"
+                className="input"
+                placeholder="当前密码（确认是你本人）"
+                value={enablePwd}
+                onChange={(e) => setEnablePwd(e.target.value)}
+                autoComplete="current-password"
+              />
+              {enablePwdMsg && <p className="text-[11px] text-red-400">{enablePwdMsg}</p>}
+              <div className="flex gap-2">
+                <button
+                  className="btn-primary flex-1 py-2 text-sm"
+                  disabled={setAuthEnabled.isPending}
+                  onClick={async () => {
+                    setEnablePwdMsg('');
+                    if (!enablePwd) return setEnablePwdMsg('请输入当前密码');
+                    try {
+                      await setAuthEnabled.mutateAsync({ enabled: true, currentPassword: enablePwd });
+                      setEnablePwdOpen(false);
+                      setEnablePwd('');
+                    } catch (e) {
+                      const msg = e instanceof Error ? e.message : '开启失败';
+                      setEnablePwdMsg(msg.includes('current password') ? '当前密码不正确' : msg);
+                    }
+                  }}
+                >
+                  {setAuthEnabled.isPending ? '开启中…' : '确认开启'}
+                </button>
+                <button
+                  className="btn-ghost px-3 py-2 text-sm ring-1 ring-ink-800"
+                  onClick={() => {
+                    setEnablePwdOpen(false);
+                    setEnablePwd('');
+                    setEnablePwdMsg('');
+                  }}
+                >
+                  取消
+                </button>
+              </div>
+            </div>
+          )}
+          <Row
+            label={auth?.hasCredential ? '修改用户名 / 密码' : '设置用户名 / 密码'}
+            hint={
+              needCurrentPwd
+                ? '至少 6 位；登录保护已关闭，修改前需输入当前密码'
+                : '至少 6 位；修改后会踢掉其它设备的登录'
+            }
+          >
             <button
               className="btn-ghost touch-hit px-3 py-1.5 text-xs ring-1 ring-ink-800"
               onClick={() => {
@@ -481,6 +546,7 @@ export default function SettingsPage() {
                 setPwdUser(auth?.username ?? 'admin');
                 setPwd1('');
                 setPwd2('');
+                setPwdCurrent('');
               }}
             >
               {pwdForm ? '收起' : auth?.hasCredential ? '修改' : '设置'}
@@ -495,6 +561,16 @@ export default function SettingsPage() {
                 onChange={(e) => setPwdUser(e.target.value)}
                 autoComplete="username"
               />
+              {needCurrentPwd && (
+                <input
+                  type="password"
+                  className="input"
+                  placeholder="当前密码"
+                  value={pwdCurrent}
+                  onChange={(e) => setPwdCurrent(e.target.value)}
+                  autoComplete="current-password"
+                />
+              )}
               <input
                 type="password"
                 className="input"
@@ -518,17 +594,27 @@ export default function SettingsPage() {
                 onClick={async () => {
                   setPwdMsg('');
                   if (!pwdUser.trim()) return setPwdMsg('请输入用户名');
+                  if (needCurrentPwd && !pwdCurrent) return setPwdMsg('请输入当前密码');
                   if (pwd1.length < 6) return setPwdMsg('密码至少 6 位');
                   if (pwd1 !== pwd2) return setPwdMsg('两次输入的密码不一致');
                   try {
-                    await setCredentials.mutateAsync({ username: pwdUser.trim(), password: pwd1 });
-                    if (enableAfterSave) await setAuthEnabled.mutateAsync(true);
+                    await setCredentials.mutateAsync({
+                      username: pwdUser.trim(),
+                      password: pwd1,
+                      currentPassword: needCurrentPwd ? pwdCurrent : undefined,
+                    });
+                    if (enableAfterSave) {
+                      // 首次设号后连带开启：门禁原本关闭时没有会话，用刚设的新密码证明身份
+                      await setAuthEnabled.mutateAsync({ enabled: true, currentPassword: pwd1 });
+                    }
                     setPwdForm(false);
                     setPwd1('');
                     setPwd2('');
+                    setPwdCurrent('');
                     setEnableAfterSave(false);
                   } catch (e) {
-                    setPwdMsg(e instanceof Error ? e.message : '保存失败');
+                    const msg = e instanceof Error ? e.message : '保存失败';
+                    setPwdMsg(msg.includes('current password') ? '当前密码不正确' : msg);
                   }
                 }}
               >

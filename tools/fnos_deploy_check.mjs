@@ -248,6 +248,10 @@ check('D2 cmd/main 与 config_callback 固定 COMPOSE_PROJECT=fakenews-comics',
 const mainText = read(path.join(PKG, 'cmd/main'));
 check('D2 cmd/main 含旧网络自愈与清理逻辑',
   mainText.includes('HostConfig.NetworkMode') && mainText.includes('cleanup_legacy_network') && mainText.includes('_default'));
+check('D2 cmd/main 网络自愈不限固定网络名（除 bridge/host/none 外都重建）',
+  /case "\$NET_MODE" in/.test(mainText) && /bridge\|host\|none/.test(mainText));
+check('D2 uninstall_init 清理遗留的 compose 自定义网络',
+  read(path.join(PKG, 'cmd/uninstall_init')).includes('docker network rm'));
 const wizardInstall = read(path.join(PKG, 'wizard/install'));
 check('D2 安装向导声明 wizard_port / wizard_comic_root',
   wizardInstall.includes('wizard_port') && wizardInstall.includes('wizard_comic_root'));
@@ -454,6 +458,35 @@ check('D5 自愈完成后再次 status 不再重建',
   codeOf(stHealthy) === 0 && s.forceRecreateCalls === recreateAfterHeal && s.composeUpCalls === 1,
   `recreate=${s.forceRecreateCalls} up=${s.composeUpCalls}`);
 
+// 手工 `docker compose up`（不带 -p）会按目录名派生网络（如 docker_default）：
+// 自愈不能只认 fakenews-comics_default，任何非内置网络模式都要切回 bridge
+writeState({
+  ...s,
+  container: { ...s.container, networkMode: 'docker_default' },
+  networks: ['docker_default'],
+  forceRecreateCalls: 0,
+  composeUpCalls: 0,
+});
+const stOtherNet = mainAction('status');
+s = readState();
+check('D5 其它自定义网络（如目录名派生的 docker_default）也会自愈到 bridge',
+  codeOf(stOtherNet) === 0 && s.container?.networkMode === 'bridge' && s.forceRecreateCalls === 1,
+  `exit=${codeOf(stOtherNet)} net=${s.container?.networkMode} recreate=${s.forceRecreateCalls}`);
+
+// host / none 等非自定义 bridge 的网络模式不做无谓重建（不误伤用户显式配置）
+writeState({
+  ...s,
+  container: { ...s.container, networkMode: 'host' },
+  forceRecreateCalls: 0,
+  composeUpCalls: 0,
+});
+const stHostNet = mainAction('status');
+s = readState();
+check('D5 容器处于 host 网络模式时不误触发重建',
+  codeOf(stHostNet) === 0 && s.forceRecreateCalls === 0,
+  `exit=${codeOf(stHostNet)} recreate=${s.forceRecreateCalls}`);
+writeState({ ...s, container: { ...s.container, networkMode: 'bridge' } });
+
 // 仅挂载源漂移（旧 compose 变量替换失败留下的 /comics）→ status 自愈
 writeState({
   ...s,
@@ -485,6 +518,23 @@ s = readState();
 check('D6 uninstall_init 用固定项目名执行 compose down', codeOf(unInit) === 0 && unLogs.length === 1 && unLogs[0].project === 'fakenews-comics',
   `exit=${codeOf(unInit)} logs=${JSON.stringify(unLogs)}`);
 check('D6 uninstall_init 移除容器', !s.container);
+
+// 旧版遗留的自定义网络（自愈从未跑过 / 失败时仍可能存在）：卸载也要清掉
+writeState({
+  container: { id: 'legacy-cid', running: false, networkMode: 'fakenews-comics_default', mountSource: '/mnt/comics2', project: 'fakenews-comics' },
+  networks: ['fakenews-comics_default'],
+  composeUpCalls: 0,
+  forceRecreateCalls: 0,
+});
+clearLog();
+const unInit2 = lifecycle('cmd/uninstall_init');
+const sAfterUn2 = readState();
+check('D6 卸载时清理遗留的 fakenews-comics_default 网络',
+  codeOf(unInit2) === 0 && (sAfterUn2.networks ?? []).length === 0 && !sAfterUn2.container,
+  `exit=${codeOf(unInit2)} networks=${JSON.stringify(sAfterUn2.networks)}`);
+// 网络不存在时 rm 失败不应让卸载失败
+const unInit3 = lifecycle('cmd/uninstall_init');
+check('D6 遗留网络不存在时卸载仍返回 0（rm 失败被忽略）', codeOf(unInit3) === 0, `exit=${codeOf(unInit3)}`);
 
 fs.writeFileSync(path.join(VARDIR, 'data/db/keep.marker'), 'x');
 const unCbKeep = lifecycle('cmd/uninstall_callback', { wizard_data_action: 'keep' });

@@ -178,3 +178,48 @@ func TestExpiredSession(t *testing.T) {
 		t.Error("过期会话应判无效")
 	}
 }
+
+// TestSetInitialPasswordAtomic 首次初始化只能成功一次：已有凭据后 SetInitialPassword
+// 必须返回 ErrAlreadyInitialized 且不改动既有凭据。
+func TestSetInitialPasswordAtomic(t *testing.T) {
+	e := testEnv(t)
+	if err := SetInitialPassword(e, "admin", "first-pass-1"); err != nil {
+		t.Fatalf("首次 SetInitialPassword: %v", err)
+	}
+	if err := SetInitialPassword(e, "evil", "second-pass-2"); err != ErrAlreadyInitialized {
+		t.Fatalf("已有凭据后应返回 ErrAlreadyInitialized，实际 %v", err)
+	}
+	name, salt, hash, ok := Credentials(e)
+	if !ok || name != "admin" || !VerifyPassword("first-pass-1", salt, hash) {
+		t.Fatalf("既有凭据被覆盖: ok=%v name=%q", ok, name)
+	}
+	if VerifyPassword("second-pass-2", salt, hash) {
+		t.Error("后到的口令不应生效")
+	}
+}
+
+// TestSetInitialPasswordConcurrent 并发首次初始化只能有一个成功。
+// 用 -race 跑也能验证 setPasswordMu 生效。
+func TestSetInitialPasswordConcurrent(t *testing.T) {
+	e := testEnv(t)
+	const n = 8
+	errs := make(chan error, n)
+	for i := 0; i < n; i++ {
+		go func(i int) {
+			errs <- SetInitialPassword(e, "admin", "race-pass-"+string(rune('a'+i)))
+		}(i)
+	}
+	okCount := 0
+	for i := 0; i < n; i++ {
+		switch err := <-errs; err {
+		case nil:
+			okCount++
+		case ErrAlreadyInitialized:
+		default:
+			t.Errorf("意外错误: %v", err)
+		}
+	}
+	if okCount != 1 {
+		t.Fatalf("并发首设应恰好 1 个成功，实际 %d", okCount)
+	}
+}

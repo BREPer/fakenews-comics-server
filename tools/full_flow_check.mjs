@@ -44,8 +44,13 @@ const LIB = path.join(TMP, 'fc-ff-lib');
 const UPLOAD_DIR = path.join(TMP, 'fc-ff-upload');
 const DATA = path.join(TMP, 'fc-ff-data');
 const SNAP = path.join(TMP, 'fc-ff-snap');
-const AUX = { A: path.join(TMP, 'fc-ff-data-A'), B: path.join(TMP, 'fc-ff-data-B'), C: path.join(TMP, 'fc-ff-data-C') };
-const AUX_PORTS = { A: 14261, B: 14262, C: 14263 };
+const AUX = {
+  A: path.join(TMP, 'fc-ff-data-A'),
+  A2: path.join(TMP, 'fc-ff-data-A2'),
+  B: path.join(TMP, 'fc-ff-data-B'),
+  C: path.join(TMP, 'fc-ff-data-C'),
+};
+const AUX_PORTS = { A: 14261, A2: 14264, B: 14262, C: 14263 };
 const VERSION = (/^\s*version\s*=\s*(\S+)/m.exec(fs.readFileSync(path.join(ROOT, 'manifest'), 'utf8')) ?? [])[1] ?? '';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -720,14 +725,50 @@ async function main() {
       JSON.stringify(stOff?.data));
     const anonAfterOff = await anon.get('/api/comics?pageSize=1');
     check('FF4 关闭后未登录也可访问业务接口', anonAfterOff.status === 200, `status=${anonAfterOff.status}`);
+
+    // 门禁关闭后没有会话：匿名不得改密 / 不得重新开门禁（否则局域网内任何人都能把主人锁在外面）
+    const anonChangeOff = await anon.put('/api/auth/credentials', { username: 'evil', password: 'evil-pass-1' });
+    check('FF4 门禁关闭时匿名改密被拒（401，不再匿名可用）', anonChangeOff.status === 401, `${anonChangeOff.status}`);
+    const anonChangeWrong = await anon.put('/api/auth/credentials', { username: 'evil', password: 'evil-pass-1', currentPassword: 'wrong-pass' });
+    check('FF4 门禁关闭时改密给错当前密码被拒（400）', anonChangeWrong.status === 400 && /current password/i.test(anonChangeWrong.json?.message ?? ''),
+      `${anonChangeWrong.status} ${anonChangeWrong.json?.message}`);
+    const anonEnableOff = await anon.put('/api/auth/enabled', { enabled: true });
+    check('FF4 门禁关闭时匿名重新开启被拒（401）', anonEnableOff.status === 401, `${anonEnableOff.status}`);
+    const anonEnableWrong = await anon.put('/api/auth/enabled', { enabled: true, currentPassword: 'wrong-pass' });
+    check('FF4 门禁关闭时重开给错当前密码被拒（400）', anonEnableWrong.status === 400, `${anonEnableWrong.status}`);
+    const stStillOff = await anon.get('/api/auth/status');
+    check('FF4 上述尝试后门禁仍关闭、凭据未被改',
+      stStillOff.json?.data?.enabled === false && stStillOff.json?.data?.hasCredential === true, JSON.stringify(stStillOff.json?.data));
+    const anonChangeRight = await anon.put('/api/auth/credentials', { username: 'admin', password: 'Test-pass-2026', currentPassword: 'Test-pass-2026' });
+    check('FF4 门禁关闭时带正确当前密码可改密（200）', anonChangeRight.status === 200, `${anonChangeRight.status} ${anonChangeRight.json?.message}`);
+
     await cdp.send('Page.navigate', { url: `${BASE}/login` });
     check('FF4 关闭保护后访问 /login 自动回首页', await waitPath(cdp, '/', 10000), `path=${await cdp.evaluate('location.pathname')}`);
     await waitFor(cdp, `document.querySelectorAll('.comic-grid a').length > 0`, 12000, '关闭保护后首页');
 
-    // 重新开启保护（已有凭据，无需再设密码）
+    // 重新开启保护（已有凭据）：门禁关闭时无会话，界面要求输入当前密码证明身份
     await cdp.send('Page.navigate', { url: `${BASE}/settings` });
     await waitText(cdp, '启用登录保护', 12000);
     await cdp.evaluate(`document.querySelector('button[role="switch"][aria-label="启用登录保护"]').click()`);
+    const enablePrompt = await waitFor(cdp, `(() => {
+      const sec = [...document.querySelectorAll('section')].find(s => (s.querySelector('h2')?.textContent || '').includes('登录保护'));
+      return !!sec && !!sec.querySelector('input[placeholder="当前密码（确认是你本人）"]');
+    })()`, 6000, '重开登录保护确认密码框');
+    check('FF4 门禁关闭时重开登录保护弹出当前密码确认框', enablePrompt);
+    const setEnablePwd = (v) => cdp.evaluate(`(() => {
+      const sec = [...document.querySelectorAll('section')].find(s => (s.querySelector('h2')?.textContent || '').includes('登录保护'));
+      const el = sec && sec.querySelector('input[placeholder="当前密码（确认是你本人）"]');
+      if (!el) return false;
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+      setter.call(el, ${JSON.stringify(v)});
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    })()`);
+    await setEnablePwd('wrong-pass');
+    await clickByText(cdp, 'section button', '确认开启', true);
+    check('FF4 重开登录保护输入错误当前密码给出提示', await waitText(cdp, '当前密码不正确', 6000));
+    await setEnablePwd('Test-pass-2026');
+    await clickByText(cdp, 'section button', '确认开启', true);
     const onHint = await waitFor(cdp, `(() => {
       const t = [...document.querySelectorAll('section')].find(s => (s.querySelector('h2')?.textContent || '').includes('登录保护'))?.innerText || '';
       return t.includes('已开启') && t.includes('当前用户 admin');
@@ -928,6 +969,32 @@ async function main() {
   check('FF6A 尚无凭据时登录提示先设账号（400）', loginA0.status === 400 && /setup/i.test(loginA0.json?.message ?? ''), `${loginA0.status} ${loginA0.json?.message}`);
   const setupA = await sA.put('/api/auth/credentials', { username: 'upgraded', password: 'Upgrade-pass-2026' });
   check('FF6A 升级后可完成首次账号设置并自动登录', setupA.status === 200 && sA.cookie.startsWith('fakenews_session='), `status=${setupA.status}`);
+  // 并发首设竞态：同一时刻两个匿名请求都通过「尚无凭据」检查时，只能有一个建号成功
+  resetAux('A2');
+  sqlite(AUX.A2, (db) => {
+    db.exec("DELETE FROM settings WHERE key IN ('authEnabled','authUser','authSalt','authPassHash')");
+    db.exec('DELETE FROM sessions');
+  });
+  const a2 = await startAux('A2');
+  const sA2a = new Session(a2.base);
+  const sA2b = new Session(a2.base);
+  const [raceA, raceB] = await Promise.all([
+    sA2a.put('/api/auth/credentials', { username: 'first', password: 'Race-pass-2026' }),
+    sA2b.put('/api/auth/credentials', { username: 'second', password: 'Race-pass-2027' }),
+  ]);
+  const raceStatuses = [raceA.status, raceB.status].sort().join(',');
+  const raceLoser = raceA.status === 200 ? raceB : raceA;
+  check('FF6A 并发首设只允许一个成功（另一个 401 login required）',
+    raceStatuses === '200,401' && /login required/i.test(raceLoser.json?.message ?? ''),
+    `${raceA.status}/${raceB.status} ${raceLoser.json?.message}`);
+  const raceWin = raceA.status === 200 ? sA2a : sA2b;
+  const raceWinUser = raceA.status === 200 ? 'first' : 'second';
+  const stRace = await new Session(a2.base).get('/api/auth/status');
+  check('FF6A 并发首设后仅赢家可访问、凭据为赢家所设',
+    stRace.json?.data?.hasCredential === true && stRace.json?.data?.enabled === true &&
+    (await raceWin.get('/api/comics?pageSize=1')).status === 200,
+    `winner=${raceWinUser} ${JSON.stringify(stRace.json?.data)}`);
+  await stopAux('A2');
   const listA = await sA.get('/api/comics?pageSize=1');
   const favsA = ((await sA.get('/api/favorites')).json?.data?.items ?? []).length;
   check('FF6A 首设账号后旧数据完整（漫画数 / 收藏数不变）',
@@ -958,8 +1025,8 @@ async function main() {
     const gridB = await waitFor(cdp, `document.querySelectorAll('.comic-grid a').length > 0`, 15000, '关闭保护首页');
     check('FF6B 关闭保护时浏览器访问 /login 自动回首页并可浏览', bounced && gridB, `path=${await cdp.evaluate('location.pathname')}`);
   }
-  const reEnable = await sB.put('/api/auth/enabled', { enabled: true });
-  check('FF6B 关闭态下可重新开启保护（已有凭据）并取得会话',
+  const reEnable = await sB.put('/api/auth/enabled', { enabled: true, currentPassword: PASS });
+  check('FF6B 关闭态下可重新开启保护（已有凭据 + 当前密码）并取得会话',
     reEnable.status === 200 && reEnable.json?.data?.enabled === true && sB.cookie.startsWith('fakenews_session='), `status=${reEnable.status}`);
   check('FF6B 重新开启后匿名请求 401、授权请求 200',
     (await new Session(b.base).get('/api/comics?pageSize=1')).status === 401 && (await sB.get('/api/comics?pageSize=1')).status === 200);
