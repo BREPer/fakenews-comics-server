@@ -262,7 +262,7 @@ const stepOk = await ev(`(async () => {
   return {
     found: true,
     afterPressed: seg2?.getAttribute('aria-pressed'),
-    stored: localStorage.getItem('fn:preloadCount'),
+    stored: localStorage.getItem('fakenews:preloadCount'),
     sameBtn: seg2 === seg,
   };
 })()`);

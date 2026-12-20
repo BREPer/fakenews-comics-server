@@ -48,7 +48,7 @@ await injectPrefs(send, { theme: THEME });
 
 await send('Page.navigate', { url: `${BASE}/read/${encodeURIComponent(COMIC)}/${encodeURIComponent(COMIC + '#0')}?page=1` });
 await sleep(2600);
-await ev(`localStorage.setItem('fn:chapterView','grid')`);
+await ev(`localStorage.setItem('fakenews:chapterView','grid')`);
 await send('Page.reload');
 await sleep(2600);
 // 抽屉按钮：aria-label=章节目录

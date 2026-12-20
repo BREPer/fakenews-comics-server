@@ -13,14 +13,14 @@
 const KEY = {
   theme: 'fakenews-theme',
   accent: 'fakenews-accent',
-  readerMode: 'fn:readerMode',
-  readDir: 'fn:readDir',
-  fitMode: 'fn:fitMode',
-  quality: 'fn:quality',
-  preloadCount: 'fn:preloadCount',
-  pageAnimation: 'fn:pageAnimation',
-  pinchZoom: 'fn:pinchZoom',
-  keepScreenOn: 'fn:keepScreenOn',
+  readerMode: 'fakenews:readerMode',
+  readDir: 'fakenews:readDir',
+  fitMode: 'fakenews:fitMode',
+  quality: 'fakenews:quality',
+  preloadCount: 'fakenews:preloadCount',
+  pageAnimation: 'fakenews:pageAnimation',
+  pinchZoom: 'fakenews:pinchZoom',
+  keepScreenOn: 'fakenews:keepScreenOn',
 };
 
 /** 生成注入脚本：先打迁移标记（探针不该消费真实数据），再写各项偏好 */
@@ -32,7 +32,7 @@ export function prefsSource(patch = {}) {
     const val = typeof v === 'boolean' ? (v ? '1' : '0') : String(v);
     sets.push(`localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(val)});`);
   }
-  return `(function(){try{localStorage.setItem('fn:prefsMigrated','1');${sets.join('')}}catch(e){}})();`;
+  return `(function(){try{localStorage.setItem('fakenews:prefsMigrated','1');${sets.join('')}}catch(e){}})();`;
 }
 
 /**

@@ -110,7 +110,7 @@ for (const c of picks) {
 
   // --grid：切到「四格」章节视图并把章节区放大 2x 截一张，用来核对已读/在读的标识细节
   if (GRID) {
-    await evaluate(`localStorage.setItem('fn:detailChapterView','grid')`);
+    await evaluate(`localStorage.setItem('fakenews:detailChapterView','grid')`);
     await send('Page.reload');
     await sleep(2200);
     const rect = await evaluate(`(() => {

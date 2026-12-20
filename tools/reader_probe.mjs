@@ -329,11 +329,17 @@ try {
   });
   await load(`/read/${encodeURIComponent(chComic.id)}/${encodeURIComponent(c0.id)}`);
   s = await state();
-  t('双页：4 图 = 2 页', s.total === 2, `${s.page}/${s.total}`);
+  // 双页排布是「首页单占 + 中间两两成对 + 末页单占」（utils/pagerMode.ts doubleSpreads）：
+  // 4 图 → [0] / [1,2] / [3] 共 3 页（早期探针按「两两配对」写的 2 页已过期）
+  t('双页：4 图 = 3 页（首页/末页单占）', s.total === 3, `${s.page}/${s.total}`);
   await c.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`);
   await sleep(500);
   s = await state();
   t('双页：翻到第 2 对开', s.page === 2, `${s.page}/${s.total}`);
+  await c.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`);
+  await sleep(500);
+  s = await state();
+  t('双页：翻到末页（第 3 页）', s.page === 3, `${s.page}/${s.total}`);
   await c.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`);
   await sleep(1600);
   s = await state();
@@ -341,6 +347,11 @@ try {
     `${s.page}/${s.total} 章=${s.chapter}`);
 
   console.log('\n=== 拆分模式下的普通竖版图（不该拆分/不该留白）===');
+  // 上一步翻到了末页：切到拆分前先把进度归零，否则会续读到竖版图的第 2 个半页
+  await putJson('/api/progress', {
+    comicId: chComic.id, chapterId: c0.id, chapterIndex: 0,
+    pageIndex: 0, pageCount: c0.pageCount, percent: 0,
+  });
   setPrefs({ readerMode: 'split', readDir: 'ltr' });
   await load(`/read/${encodeURIComponent(chComic.id)}/${encodeURIComponent(c0.id)}`);
   // 采样前必须等「自然尺寸 → splittable 判定」稳定：

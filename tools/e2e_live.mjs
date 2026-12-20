@@ -308,7 +308,7 @@ const imgsOk = (sel) =>
  *
  * 2026-10-24 起这 10 项不再是服务端全局设置：`PUT /api/settings` 对它们已废弃
  * （见 utils/devicePrefs.ts 与服务端 deprecatedKeys），再打服务端 API 是无效操作。
- * 本机偏好的唯一真源是 localStorage，键名 `fn:<key>`，布尔值存 '1'/'0'。
+ * 本机偏好的唯一真源是 localStorage，键名 `fakenews:<key>`，布尔值存 '1'/'0'。
  *
  * 为什么写完必须整页重载：devicePrefs 在内存里有快照缓存，直接改 localStorage
  * 不会通知 useSyncExternalStore 的订阅者，正在运行的页面看不到新值。
@@ -318,13 +318,36 @@ async function setLocalPref(c, patch) {
   if (!c) return;
   const sets = Object.entries(patch)
     .map(([k, v]) =>
-      `localStorage.setItem('fn:${k}', ${JSON.stringify(typeof v === 'boolean' ? (v ? '1' : '0') : String(v))})`,
+      `localStorage.setItem('fakenews:${k}', ${JSON.stringify(typeof v === 'boolean' ? (v ? '1' : '0') : String(v))})`,
     )
     .join(';');
   await c.evaluate(`(() => { ${sets} })()`);
   await c.send('Page.reload');
   await waitFor(c, `document.readyState === 'complete' && !!document.querySelector('#root *')`, 15000, '重载页面');
   await sleep(400);
+}
+
+/**
+ * 2.1.7 起全新实例默认开启登录保护（且尚无凭据）。E1–E9 打的是「已配置好的实例」上的
+ * 用户旅程，所以先完成首次设号、再显式关闭门禁（等价于老用户关掉了登录保护）。
+ * 默认值 / 首次设号 UI / 升级兼容由 tools/full_flow_check.mjs 单独覆盖；
+ * E10 再从这里打开门禁，验证登录、登出、浏览器登录页与关闭门禁。
+ */
+async function bootstrapAuthDisabled() {
+  const r1 = await fetch(`${BASE}/api/auth/credentials`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: 'testpass123' }),
+  });
+  const sc = (r1.headers.getSetCookie?.() ?? []).find((c) => c.startsWith('fakenews_session='));
+  const cookie = sc ? sc.split(';')[0] : '';
+  if (r1.status !== 200 || !cookie) throw new Error(`bootstrap auth: 首次设号失败 (${r1.status})`);
+  const r2 = await fetch(`${BASE}/api/auth/enabled`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ enabled: false }),
+  });
+  if (r2.status !== 200) throw new Error(`bootstrap auth: 关闭门禁失败 (${r2.status})`);
 }
 
 /* ---------------- API 小工具 ---------------- */
@@ -370,6 +393,7 @@ async function main() {
   startServer();
   const sampler = startSampling(child.pid);
   await waitHealth();
+  await bootstrapAuthDisabled();
   const hcUp = spawnSync(BIN, ['-healthcheck'], {
     env: { ...process.env, APP_PORT: String(PORT) },
     timeout: 15000,
@@ -876,7 +900,9 @@ async function main() {
     }
   }
 
-  section('E10 登录保护（单账号门禁，默认开启 + 首次设置账号）');
+  section('E10 登录保护（门禁运行态：开启 / 登录 / 退出 / 关闭）');
+  // 前置：启动后 bootstrap 已建凭据 admin/testpass123 并显式关闭门禁（E1–E9 不受门禁影响）。
+  // 「默认开启 + 首次设账号」与升级兼容（缺键 / 显式 false）由 tools/full_flow_check.mjs 覆盖。
   // 手工带 cookie 的请求器：Node fetch 不自动存 cookie
   let authCookie = '';
   const aj = async (p, init = {}) => {
@@ -897,27 +923,15 @@ async function main() {
   const jput = (p, body) => aj(p, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) });
 
   const st0 = await aj('/api/auth/status');
-  check('E10 默认启用登录保护且尚无凭据', st0.json?.data?.enabled === true && st0.json?.data?.hasCredential === false,
+  check('E10 预置：已有凭据且门禁关闭', st0.json?.data?.enabled === false && st0.json?.data?.hasCredential === true,
     JSON.stringify(st0.json?.data));
-  const beforeSetup = await fetch(`${BASE}/api/comics?pageSize=1`);
-  check('E10 首次初始化前业务接口被拦（401）', beforeSetup.status === 401, `status=${beforeSetup.status}`);
+  const whileOff = await fetch(`${BASE}/api/comics?pageSize=1`);
+  check('E10 门禁关闭时业务接口免登录', whileOff.status === 200, `status=${whileOff.status}`);
 
-  const weak = await jput('/api/auth/credentials', { username: 'admin', password: '123' });
-  check('E10 弱口令被拒（≥6 位）', weak.status === 400, `status=${weak.status} msg=${weak.json?.message}`);
-  const setPw = await jput('/api/auth/credentials', { username: 'admin', password: 'testpass123' });
-  check('E10 首次设置用户名密码成功并自动登录', setPw.status === 200 && !!authCookie,
-    `status=${setPw.status} cookie=${!!authCookie}`);
-  const afterSetup = await aj('/api/comics?pageSize=1');
-  check('E10 设置后即可访问漫画库', afterSetup.status === 200, `status=${afterSetup.status}`);
-  const anonChange = await fetch(`${BASE}/api/auth/credentials`, {
-    method: 'PUT', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ username: 'admin', password: 'hijack-pass' }),
-  });
-  check('E10 已有凭据后改密需登录（匿名 401）', anonChange.status === 401, `status=${anonChange.status}`);
-
-  const noCreds = await jput('/api/auth/enabled', { enabled: true });
-  check('E10 有凭据时可保持门禁开启', noCreds.status === 200 && noCreds.json?.data?.enabled === true,
-    `status=${noCreds.status}`);
+  // 在关闭态下重新开启门禁（已有凭据）：服务端会给发起方补一张会话
+  const onRes = await jput('/api/auth/enabled', { enabled: true });
+  check('E10 开启门禁并自动获得会话', onRes.status === 200 && onRes.json?.data?.enabled === true && !!authCookie,
+    `status=${onRes.status} cookie=${!!authCookie}`);
 
   // 未带 cookie 访问受保护接口
   const anon = await fetch(`${BASE}/api/comics?pageSize=1`);
@@ -1268,8 +1282,8 @@ async function main() {
         await sleep(300);
         check('E11 详情页四格高度不随窗口宽度变化', !!narrow && narrow.heights[0] === wideHeight,
           `宽=${wideHeight}px 窄=${narrow?.heights?.[0]}px`);
-        const stored = await cdp.evaluate(`localStorage.getItem('fn:detailChapterView')`);
-        check('E11 详情页章节布局记在本机', stored === 'grid', `fn:detailChapterView=${stored}`);
+        const stored = await cdp.evaluate(`localStorage.getItem('fakenews:detailChapterView')`);
+        check('E11 详情页章节布局记在本机', stored === 'grid', `fakenews:detailChapterView=${stored}`);
         // 点格子能进阅读器
         await cdp.evaluate(`document.querySelector('.grid.grid-cols-4 button').click()`);
         const entered = await waitFor(cdp, `!!document.querySelector('.anim-reader-in') || location.pathname.startsWith('/read/')`, 12000, '点格子进阅读器');
@@ -1316,8 +1330,8 @@ async function main() {
         check('E11 阅读器四格高度固定（与详情页一致，44px）',
           !!grid && grid.heights.length > 0 && grid.heights.every((h) => h === 44),
           JSON.stringify(grid));
-        const stored = await cdp.evaluate(`localStorage.getItem('fn:chapterView')`);
-        check('E11 章节布局记在本机', stored === 'grid', `fn:chapterView=${stored}`);
+        const stored = await cdp.evaluate(`localStorage.getItem('fakenews:chapterView')`);
+        check('E11 章节布局记在本机', stored === 'grid', `fakenews:chapterView=${stored}`);
         // 切回列表，避免影响其他断言
         await cdp.evaluate(`document.querySelector('button[aria-label="切换章节布局"]').click()`);
         await sleep(250);
@@ -1394,7 +1408,7 @@ async function main() {
 
     // ---------- 6) 翻页模式存本机，服务端设置不被改写 ----------
     if (multi) {
-      await cdp.evaluate(`localStorage.removeItem('fn:readerMode')`);
+      await cdp.evaluate(`localStorage.removeItem('fakenews:readerMode')`);
       await setSetting({ readerMode: 'single' });
       const ok = await openReaderViaUI(multi.id);
       if (ok) {
@@ -1403,8 +1417,8 @@ async function main() {
         await waitFor(cdp, hasText('div', '翻页模式'), 6000, '阅读设置');
         await cdp.evaluate(clickText('button', '双页'));
         await sleep(500);
-        const local = await cdp.evaluate(`localStorage.getItem('fn:readerMode')`);
-        check('E11 阅读器内切模式写入本机', local === 'double', `fn:readerMode=${local}`);
+        const local = await cdp.evaluate(`localStorage.getItem('fakenews:readerMode')`);
+        check('E11 阅读器内切模式写入本机', local === 'double', `fakenews:readerMode=${local}`);
         const srv = await j('/api/settings');
         const srvKeys = Object.keys(srv.json?.data ?? {}).sort().join(',');
         // 旧断言是「服务端 readerMode 仍是 single」，那写于偏好还由服务端全局保存的时代。
@@ -1419,12 +1433,12 @@ async function main() {
         await sleep(600);
         const stillDouble = await cdp.evaluate(`(() => {
           const imgs = document.querySelectorAll('.anim-reader-in img').length;
-          return { mode: localStorage.getItem('fn:readerMode'), imgs };
+          return { mode: localStorage.getItem('fakenews:readerMode'), imgs };
         })()`);
         check('E11 刷新后沿用本机模式', stillDouble.mode === 'double' && stillDouble.imgs >= 2,
           JSON.stringify(stillDouble));
         // 复位：清本机记录，回到服务端默认
-        await cdp.evaluate(`localStorage.removeItem('fn:readerMode')`);
+        await cdp.evaluate(`localStorage.removeItem('fakenews:readerMode')`);
       }
     }
     await setSetting({ pageAnimation: 'pan', quality: 'standard' });

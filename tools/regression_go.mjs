@@ -65,12 +65,35 @@ async function startServer(port, comicRoot, dataDir, opts = {}) {
       const r = await fetch(`http://127.0.0.1:${port}/api/health`);
       if (r.ok) {
         const j = await r.json();
+        // 2.1.7 起全新实例默认开启登录保护（尚无凭据）。下面 7 个套件打的是「已配置好的实例」，
+        // 这里先完成首次设号再显式关闭门禁（等价老用户关掉保护）；门禁默认值 / 首次设号 /
+        // 升级兼容由 tools/full_flow_check.mjs 单独覆盖。
+        await seedAuthDisabled(port);
         return { child, port, version: j.data?.version ?? '?' };
       }
     } catch { /* not ready */ }
     await sleep(200);
   }
   throw new Error(`Go 服务 ${port} 未就绪`);
+}
+
+/** 首次设号 admin/regression-pass-1 → 拿会话 → 显式关闭登录保护。 */
+async function seedAuthDisabled(port) {
+  const base = `http://127.0.0.1:${port}`;
+  const r1 = await fetch(`${base}/api/auth/credentials`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: 'admin', password: 'regression-pass-1' }),
+  });
+  const sc = (r1.headers.getSetCookie?.() ?? []).find((c) => c.startsWith('fakenews_session='));
+  const cookie = sc ? sc.split(';')[0] : '';
+  if (r1.status !== 200 || !cookie) throw new Error(`seedAuthDisabled: 首次设号失败 (${r1.status})`);
+  const r2 = await fetch(`${base}/api/auth/enabled`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ enabled: false }),
+  });
+  if (r2.status !== 200) throw new Error(`seedAuthDisabled: 关闭门禁失败 (${r2.status})`);
 }
 
 async function killServer(child) {

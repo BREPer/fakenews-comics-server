@@ -10,12 +10,14 @@
 
 | 脚本 | 作用 |
 |---|---|
-| `regression_go.mjs` | 一键回归：交叉编译 → 起服务 → 7 个套件、567 条断言 |
+| `regression_go.mjs` | 一键回归：交叉编译 → 起服务 → 7 个套件、571 条断言 |
 | `regression.mjs` | 同一批断言的纯黑盒版，打一个已在跑的实例（`node tools/regression.mjs <baseUrl>`） |
-| `contract_check.mjs` | 前后端字段契约比对（TS 类型 ↔ Go 响应），102 字段零漂移 |
+| `contract_check.mjs` | 前后端字段契约比对（TS 类型 ↔ Go 响应），字段零漂移 |
 | `api_fuzz.mjs` | 参数/边界/越权 fuzz，校验错误码与信封一致性 |
 | `auth_flow_check.py` | 单账号门禁：登录、限流、Cookie、退出 |
-| `e2e_live.mjs` | 实机功能测试：真浏览器走完整用户旅程 + 重启持久化 + 只读库反证 |
+| `e2e_live.mjs` | 实机功能测试：真浏览器走完整用户旅程 + 重启持久化 + 只读库反证（104 条） |
+| `fnos_deploy_check.mjs` | 部署层全流程：fpk 清单/签名/产物、compose 网络、cmd/* 安装/配置/升级自愈/卸载（mock docker） |
+| `full_flow_check.mjs` | 使用层全流程：全新实例默认门禁 → 首次设号 → 全功能 → 重启持久化 → 旧数据升级兼容 |
 | `journey_test.mjs` | 用户旅程冒烟（比 `e2e_live` 轻） |
 
 ## 造数据

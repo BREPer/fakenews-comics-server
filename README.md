@@ -114,15 +114,22 @@ go 不在 PATH 上时：`. ./goenv.sh` 之后用 `$GO` 代替 `go`。版本要�
 **回归套件打的是 HTTP 契约**：
 
 ```bash
-node tools/regression_go.mjs    # 交叉编译 → 起 Go 服务 → 7 套件 567 断言
+node tools/regression_go.mjs    # 交叉编译 → 起 Go 服务 → 7 套件 571 断言
 ```
 
-改契约时同步更新这里的断言数（当前 567 条）。
+改契约时同步更新这里的断言数（当前 571 条）。
 
-另有一套**实机功能测试**（真浏览器走完整用户旅程 + 重启持久化 + 只读库反证），37 条断言：
+另有一套**实机功能测试**（真浏览器走完整用户旅程 + 重启持久化 + 只读库反证），104 条断言：
 
 ```bash
 node tools/e2e_live.mjs          # 需要 Edge；--no-browser 可跳过浏览器段
+```
+
+**从部署到使用的全流程校验**（发布前建议照跑）：
+
+```bash
+node tools/fnos_deploy_check.mjs # 部署层：fpk 清单/签名/产物、compose 网络、cmd/* 安装/升级自愈/卸载（mock docker）
+node tools/full_flow_check.mjs   # 使用层：全新实例默认门禁 → 首次设号 → 全功能旅程 → 重启 → 旧数据升级兼容
 ```
 
 它与回归套件的分工：回归守**契约**（字段/状态码/组件行为），实机守**用户旅程**

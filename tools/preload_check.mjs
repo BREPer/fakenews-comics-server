@@ -7,7 +7,7 @@
  *
  * 校验项：
  *   1) 设置页 5 个档位段、顺序 关/1/3/5/8，选中段与本机值一致
- *   2) 点档位直接生效（写 fn:preloadCount）
+ *   2) 点档位直接生效（写 fakenews:preloadCount）
  *   3) 存量中间值吸附写回（存 2 → 显示并存储 1；存 7 → 8）
  *   4) 420px 窄屏 5 段单行不换行
  *   5) 阅读设置弹层同款档位也能改
@@ -90,11 +90,11 @@ const check = (name, ok, info) => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${info === undefined ? '' : `  ${typeof info === 'string' ? info : JSON.stringify(info)}`}`);
 };
 /**
- * 读「已持久化的预加载档位」。阅读偏好按设备存（localStorage），键 fn:preloadCount。
+ * 读「已持久化的预加载档位」。阅读偏好按设备存（localStorage），键 fakenews:preloadCount。
  * 吸附会在 load 时写回，所以这里的值应始终等于 UI 显示的档位。
  */
 const localPreload = async () => {
-  const v = await ev(`localStorage.getItem('fn:preloadCount')`);
+  const v = await ev(`localStorage.getItem('fakenews:preloadCount')`);
   return v === null ? 3 : Number(v); // 未写过 = 默认 3
 };
 const clickAt = async (x, y) => {
@@ -152,14 +152,14 @@ await sleep(600);
 check('点「8」写入本机', (await localPreload()) === 8, String(await localPreload()));
 
 // ③ 存量中间值吸附写回
-await ev(`localStorage.setItem('fn:preloadCount','2')`);
+await ev(`localStorage.setItem('fakenews:preloadCount','2')`);
 await send('Page.reload');
 await sleep(2200);
 const snap2 = await readRow();
 check('存量 2 吸附到 1（平局取更小）并写回存储',
   Number(snap2?.labels?.[snap2.active]) === 1 && (await localPreload()) === 1,
   `显示=${snap2?.labels?.[snap2.active]} 存储=${await localPreload()}`);
-await ev(`localStorage.setItem('fn:preloadCount','7')`);
+await ev(`localStorage.setItem('fakenews:preloadCount','7')`);
 await send('Page.reload');
 await sleep(2200);
 const snap7 = await readRow();
@@ -171,7 +171,7 @@ check('420px 下 5 段单行不换行', !!snap7 && snap7.singleLine && new Set(s
   `tops 唯一=${snap7?.singleLine} heights=${snap7?.heights}`);
 
 // ⑤ 阅读设置弹层同款
-await ev(`localStorage.setItem('fn:preloadCount','3'); localStorage.setItem('fn:readerMode','single')`);
+await ev(`localStorage.setItem('fakenews:preloadCount','3'); localStorage.setItem('fakenews:readerMode','single')`);
 // 选一本真的有章节的：夹具重新生成后 limit 参数无效，items[0] 可能没有章
 let comic = null, detail = null;
 for (const c of (await (await fetch(`${API}/api/comics?pageSize=8`)).json()).data.items) {
@@ -202,7 +202,7 @@ if (sheetRow?.found) {
 }
 
 // 还原默认
-await ev(`localStorage.setItem('fn:preloadCount','3')`);
+await ev(`localStorage.setItem('fakenews:preloadCount','3')`);
 
 const failed = results.filter((r) => !r.ok);
 console.log(`\n结果：${results.length - failed.length}/${results.length} 通过`);

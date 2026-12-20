@@ -133,7 +133,7 @@ const snap = () =>
 await injectPrefs(send, { theme: THEME });
 await send('Page.navigate', { url: `${BASE}/comic/${COMIC}` });
 await sleep(1200);
-await ev(`localStorage.setItem('fn:detailChapterView','grid')`);
+await ev(`localStorage.setItem('fakenews:detailChapterView','grid')`);
 await send('Page.reload');
 await sleep(2600);
 const beforeClick = await snap();
