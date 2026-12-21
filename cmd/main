@@ -29,6 +29,28 @@ cleanup_legacy_network() {
     docker network rm "${COMPOSE_PROJECT}_default" >/dev/null 2>&1 || true
 }
 
+# 开关值规范化：只有明确开启的写法才算 true（向导 switch 传 "true"/"false"）。
+normalize_bool() {
+    case "$(printf '%s' "${1:-}" | tr 'A-Z' 'a-z')" in
+        true|1|yes|on) echo "true" ;;
+        *) echo "false" ;;
+    esac
+}
+
+# compose 启动：默认只用主文件（仅 IPv4 0.0.0.0）；用户主动开启 IPv6 时叠加 ipv6 文件。
+compose_up() {
+    if [ "${W_IPV6:-false}" = "true" ]; then
+        docker compose -p "$COMPOSE_PROJECT" -f docker-compose.yaml -f docker-compose.ipv6.yaml up -d "$@" 2>&1
+    else
+        docker compose -p "$COMPOSE_PROJECT" up -d "$@" 2>&1
+    fi
+}
+
+# 容器是否发布了 IPv6 监听（[::] 绑定）。Docker inspect 的 Ports 里 HostIp 为 "::"。
+container_published_ipv6() {
+    docker inspect -f '{{json .NetworkSettings.Ports}}' "$CONTAINER_NAME" 2>/dev/null | grep -q '"HostIp":"::"'
+}
+
 # 容器是否处于 running 状态（直接 inspect 容器名，不依赖 compose 项目名解析）
 is_docker_running() {
     local RUNNING
@@ -49,7 +71,9 @@ ensure_containers_created() {
     # .env 只做兜底（手动 compose / 升级后首次重建），不覆盖本次运行期注入的新值。
     local W_ROOT="${wizard_comic_root:-}"
     local W_PORT="${wizard_port:-}"
-    local ENV_ROOT="" ENV_PORT=""
+    local W_IPV6_RAW="${wizard_ipv6:-}"
+    local W_IPV6=""
+    local ENV_ROOT="" ENV_PORT="" ENV_IPV6=""
     for f in "${TRIM_APPDEST}/.env" "${COMPOSE_DIR}/.env"; do
         [ -f "$f" ] || continue
         if [ -z "$ENV_ROOT" ]; then
@@ -60,18 +84,24 @@ ensure_containers_created() {
             ENV_PORT="$(sed -n 's/^wizard_port=//p' "$f" 2>/dev/null | head -n 1)"
             [ -z "$ENV_PORT" ] && ENV_PORT="$(sed -n 's/^APP_PORT=//p' "$f" 2>/dev/null | head -n 1)"
         fi
+        if [ -z "$ENV_IPV6" ]; then
+            ENV_IPV6="$(sed -n 's/^wizard_ipv6=//p' "$f" 2>/dev/null | head -n 1)"
+        fi
     done
     [ -z "$W_ROOT" ] && W_ROOT="$ENV_ROOT"
     [ -z "$W_PORT" ] && W_PORT="$ENV_PORT"
+    [ -z "$W_IPV6_RAW" ] && W_IPV6_RAW="$ENV_IPV6"
+    W_IPV6="$(normalize_bool "$W_IPV6_RAW")"
 
     # 仅在确实有值时才兜底生成 .env，避免把漫画目录错写成容器内的 /comics。
     gen_env_if_missing() {
         local f="$1"
-        if [ ! -f "$f" ] && { [ -n "$W_ROOT" ] || [ -n "$W_PORT" ]; }; then
+        if [ ! -f "$f" ] && { [ -n "$W_ROOT" ] || [ -n "$W_PORT" ] || [ "$W_IPV6" = "true" ]; }; then
             {
                 echo "# 由 cmd/main 兜底生成"
                 [ -n "$W_ROOT" ] && echo "wizard_comic_root=${W_ROOT}"
                 [ -n "$W_PORT" ] && echo "wizard_port=${W_PORT}"
+                echo "wizard_ipv6=${W_IPV6}"
                 [ -n "${TRIM_PKGVAR:-}" ] && echo "TRIM_PKGVAR=${TRIM_PKGVAR}"
                 echo "TZ=${TZ:-$(cat /etc/timezone 2>/dev/null || echo 'Asia/Shanghai')}"
             } >"$f" 2>/dev/null
@@ -83,6 +113,7 @@ ensure_containers_created() {
     # 让 docker compose 的 ${wizard_*} 替换拿到值。
     [ -n "$W_ROOT" ] && export wizard_comic_root="$W_ROOT"
     [ -n "$W_PORT" ] && export wizard_port="$W_PORT"
+    export wizard_ipv6="$W_IPV6"
     [ -n "${TRIM_PKGVAR:-}" ] && export TRIM_PKGVAR
     [ -n "${TRIM_APPDEST:-}" ] && export TRIM_APPDEST
     [ -z "${TZ:-}" ] && [ -f "${TRIM_APPDEST}/.env" ] && TZ="$(sed -n 's/^TZ=//p' "${TRIM_APPDEST}/.env" | head -n 1)" && export TZ
@@ -98,7 +129,7 @@ ensure_containers_created() {
         ACTUAL="$(container_comic_source)"
         ACTUAL="${ACTUAL%/}"
         if [ -n "$ACTUAL" ] && [ "$ACTUAL" != "$DESIRED" ]; then
-            if ! docker compose -p "$COMPOSE_PROJECT" up -d --force-recreate 2>&1; then
+            if ! compose_up --force-recreate; then
                 echo "容器重建失败（漫画目录挂载 ${ACTUAL} -> ${DESIRED} 未生效）" >"${TRIM_TEMP_LOGFILE}"
                 return 1
             fi
@@ -112,18 +143,31 @@ ensure_containers_created() {
         case "$NET_MODE" in
             ""|bridge|host|none) ;;
             *)
-                if ! docker compose -p "$COMPOSE_PROJECT" up -d --force-recreate 2>&1; then
+                if ! compose_up --force-recreate; then
                     echo "容器重建失败（自定义网络 ${NET_MODE} -> bridge 未切换）" >"${TRIM_TEMP_LOGFILE}"
                     return 1
                 fi
                 cleanup_legacy_network
                 ;;
         esac
+        # IPv6 监听自愈：2.1.7 及以前的端口映射未指定宿主 IP，Docker 会同时绑 0.0.0.0 与 [::]，
+        # NAS 有公网 IPv6 时端口直接暴露（fnOS 审核驳回）。2.1.8 起默认只绑 IPv4；
+        # 只有用户在向导里主动开启 wizard_ipv6 才叠加 [::]。容器实际绑定与期望不符时重建。
+        local HAS_V6="false"
+        if container_published_ipv6; then HAS_V6="true"; fi
+        if { [ "$W_IPV6" = "true" ] && [ "$HAS_V6" != "true" ]; } || \
+           { [ "$W_IPV6" != "true" ] && [ "$HAS_V6" = "true" ]; }; then
+            if ! compose_up --force-recreate; then
+                echo "容器重建失败（IPv6 监听 ${HAS_V6} -> ${W_IPV6} 未生效）" >"${TRIM_TEMP_LOGFILE}"
+                return 1
+            fi
+            cleanup_legacy_network
+        fi
         return 0
     fi
 
     echo "running: docker compose -p $COMPOSE_PROJECT up -d"
-    if ! docker compose -p "$COMPOSE_PROJECT" up -d 2>&1; then
+    if ! compose_up; then
         echo "Docker compose 创建容器失败" >"${TRIM_TEMP_LOGFILE}"
         return 1
     fi

@@ -28,6 +28,12 @@ mkdir -p "${TRIM_PKGVAR}/data/cache"
 # .env 则保证手动 docker compose 与升级重建拿到同一个值。
 ROOT_VAL="${wizard_comic_root:-${COMIC_ROOT:-/comics}}"
 PORT_VAL="${wizard_port:-${APP_PORT:-2233}}"
+# IPv6 监听默认关闭（fnOS 审核要求：默认只绑 IPv4，避免 NAS 有公网 IPv6 时端口直接暴露）。
+# 只有用户在向导里显式开启（wizard_ipv6=true）才写 true。
+case "$(printf '%s' "${wizard_ipv6:-false}" | tr 'A-Z' 'a-z')" in
+    true|1|yes|on) IPV6_VAL="true" ;;
+    *) IPV6_VAL="false" ;;
+esac
 TZ_VAL="${TZ:-$(cat /etc/timezone 2>/dev/null || echo 'Asia/Shanghai')}"
 
 write_env() {
@@ -36,6 +42,7 @@ write_env() {
         echo "# 由安装回调自动生成，请勿手改；修改漫画目录/端口请在应用设置页操作"
         echo "wizard_comic_root=${ROOT_VAL}"
         echo "wizard_port=${PORT_VAL}"
+        echo "wizard_ipv6=${IPV6_VAL}"
         echo "TRIM_PKGVAR=${TRIM_PKGVAR}"
         echo "TZ=${TZ_VAL}"
     } >"$f"
@@ -50,6 +57,6 @@ write_env "${COMPOSE_DIR}/.env" || {
 }
 
 echo "Prepared application data directory: ${TRIM_PKGVAR}/data"
-echo "Wrote compose env files (wizard_comic_root=${ROOT_VAL}, wizard_port=${PORT_VAL})"
+echo "Wrote compose env files (wizard_comic_root=${ROOT_VAL}, wizard_port=${PORT_VAL}, wizard_ipv6=${IPV6_VAL})"
 
 exit 0

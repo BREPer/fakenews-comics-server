@@ -3,8 +3,9 @@
  * BASH_ENV 注入成 shell 函数调用，不依赖 PATH 上的可执行文件扩展名）。
  *
  * 支持的生命周期脚本真实用到的子命令：
- *   docker inspect -f <fmt> <name>      （State.Running / .Id / HostConfig.NetworkMode / range .Mounts）
- *   docker compose [-p <project>] up -d [--force-recreate]
+ *   docker inspect -f <fmt> <name>      （State.Running / .Id / HostConfig.NetworkMode / range .Mounts /
+ *                                        {{json .NetworkSettings.Ports}}）
+ *   docker compose [-p <project>] [-f file]... up -d [--force-recreate]
  *   docker compose [-p <project>] down -v
  *   docker network rm <name>
  *
@@ -73,7 +74,15 @@ if (cmd === 'inspect') {
   if (fmt.includes('.State.Running')) console.log(String(!!c.running));
   else if (fmt.includes('HostConfig.NetworkMode')) console.log(c.networkMode ?? '');
   else if (fmt.includes('range .Mounts')) console.log(c.mountSource ?? '');
-  else console.log(c.id ?? 'mock-container');
+  else if (fmt.includes('.NetworkSettings.Ports')) {
+    // 与真实 docker inspect 一致：只列实际发布到宿主机的绑定。
+    // 未显式指定宿主 IP 的旧版映射会同时出现 0.0.0.0 与 ::（IPv6 全接口）；
+    // 显式 0.0.0.0 时只有 IPv4；叠加 ipv6 文件时再追加 :: 绑定。
+    const port = c.hostPort || '2233';
+    const bindings = [{ HostIp: '0.0.0.0', HostPort: port }];
+    if (c.publishedIPv6) bindings.push({ HostIp: '::', HostPort: port });
+    console.log(JSON.stringify({ '3000/tcp': bindings }));
+  } else console.log(c.id ?? 'mock-container');
   process.exit(0);
 }
 
@@ -112,6 +121,7 @@ if (cmd === 'network') {
 if (cmd === 'compose') {
   let i = 1;
   let project = '';
+  const files = [];
   while (i < argv.length) {
     const a = argv[i];
     if (a === '-p' || a === '--project-name') {
@@ -120,6 +130,7 @@ if (cmd === 'compose') {
       continue;
     }
     if (a === '-f' || a === '--file') {
+      files.push(argv[i + 1] ?? '');
       i += 2;
       continue;
     }
@@ -161,19 +172,30 @@ if (cmd === 'compose') {
       readEnvValue('.env', 'wizard_comic_root') ||
       readEnvValue('../.env', 'wizard_comic_root') ||
       '/comics';
+    const hostPort =
+      process.env.wizard_port ||
+      readEnvValue('.env', 'wizard_port') ||
+      readEnvValue('../.env', 'wizard_port') ||
+      '2233';
+    // 与真实 compose 合并行为一致：只有显式传入 ipv6 叠加文件时才追加 [::] 绑定。
+    // 主文件里端口写死 0.0.0.0，所以没有叠加文件时只有 IPv4。
+    const publishedIPv6 = files.some((f) => /(^|[\\/])docker-compose\.ipv6\.yaml$/.test(f));
     const existed = !!s.container;
     s.container = {
       id: s.container?.id ?? `mock-cid-${project}`,
       running: true,
       networkMode,
       mountSource: root,
+      hostPort,
+      publishedIPv6,
+      composeFiles: files,
       project,
       composeCwd: process.cwd(),
     };
     s.composeUpCalls = (s.composeUpCalls ?? 0) + 1;
     if (forceRecreate) s.forceRecreateCalls = (s.forceRecreateCalls ?? 0) + 1;
     save(s);
-    log({ effect: 'compose-up', project, forceRecreate, existed, networkMode, mountSource: root });
+    log({ effect: 'compose-up', project, forceRecreate, existed, networkMode, mountSource: root, hostPort, publishedIPv6, files });
     console.log(` Container fakenews-comics  Started (mock, network=${networkMode})`);
     process.exit(0);
   }

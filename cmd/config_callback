@@ -16,7 +16,7 @@ COMPOSE_PROJECT="fakenews-comics"
 # 保留原有 TRIM_PKGVAR / TZ，仅覆盖可能变化的漫画目录 / 端口。
 update_env() {
     local f="$1"
-    local OLD_ROOT="" OLD_PORT="" TZ_LINE="" PKGVAR_LINE=""
+    local OLD_ROOT="" OLD_PORT="" OLD_IPV6="" TZ_LINE="" PKGVAR_LINE=""
     if [ -f "$f" ]; then
         TZ_LINE="$(grep '^TZ=' "$f" 2>/dev/null | head -n 1)"
         PKGVAR_LINE="$(grep '^TRIM_PKGVAR=' "$f" 2>/dev/null | head -n 1)"
@@ -24,15 +24,24 @@ update_env() {
         [ -z "$OLD_ROOT" ] && OLD_ROOT="$(sed -n 's/^COMIC_ROOT=//p' "$f" 2>/dev/null | head -n 1)"
         OLD_PORT="$(sed -n 's/^wizard_port=//p' "$f" 2>/dev/null | head -n 1)"
         [ -z "$OLD_PORT" ] && OLD_PORT="$(sed -n 's/^APP_PORT=//p' "$f" 2>/dev/null | head -n 1)"
+        OLD_IPV6="$(sed -n 's/^wizard_ipv6=//p' "$f" 2>/dev/null | head -n 1)"
     fi
     local ROOT_VAL="${wizard_comic_root:-${COMIC_ROOT:-${OLD_ROOT:-/comics}}}"
     local PORT_VAL="${wizard_port:-${APP_PORT:-${OLD_PORT:-2233}}}"
+    # 开关值：本次向导字段 wizard_ipv6 > 现有 .env 值 > 缺省 false（默认不监听 IPv6）
+    local IPV6_RAW="${wizard_ipv6:-${OLD_IPV6:-false}}"
+    local IPV6_VAL
+    case "$(printf '%s' "${IPV6_RAW}" | tr 'A-Z' 'a-z')" in
+        true|1|yes|on) IPV6_VAL="true" ;;
+        *) IPV6_VAL="false" ;;
+    esac
     [ -z "$PKGVAR_LINE" ] && [ -n "${TRIM_PKGVAR:-}" ] && PKGVAR_LINE="TRIM_PKGVAR=${TRIM_PKGVAR}"
     [ -z "$TZ_LINE" ] && TZ_LINE="TZ=${TZ:-$(cat /etc/timezone 2>/dev/null || echo 'Asia/Shanghai')}"
     {
         echo "# 由配置回调自动更新，请勿手改"
         echo "wizard_comic_root=${ROOT_VAL}"
         echo "wizard_port=${PORT_VAL}"
+        echo "wizard_ipv6=${IPV6_VAL}"
         echo "${PKGVAR_LINE}"
         echo "${TZ_LINE}"
     } >"$f.tmp" 2>/dev/null && mv -f "$f.tmp" "$f"
@@ -45,16 +54,29 @@ if [ -d "${COMPOSE_DIR}" ]; then
     # 让 compose 拿到本次新值：向导字段环境变量 > .env 里的值
     ENV_ROOT="${wizard_comic_root:-}"
     ENV_PORT="${wizard_port:-}"
+    ENV_IPV6="$(printf '%s' "${wizard_ipv6:-}" | tr 'A-Z' 'a-z')"
     if [ -f "${COMPOSE_DIR}/.env" ]; then
         [ -z "$ENV_ROOT" ] && ENV_ROOT="$(sed -n 's/^wizard_comic_root=//p' "${COMPOSE_DIR}/.env" | head -n 1)"
         [ -z "$ENV_PORT" ] && ENV_PORT="$(sed -n 's/^wizard_port=//p' "${COMPOSE_DIR}/.env" | head -n 1)"
+        [ -z "$ENV_IPV6" ] && ENV_IPV6="$(sed -n 's/^wizard_ipv6=//p' "${COMPOSE_DIR}/.env" | head -n 1)"
         [ -z "${TRIM_PKGVAR:-}" ] && TRIM_PKGVAR="$(sed -n 's/^TRIM_PKGVAR=//p' "${COMPOSE_DIR}/.env" | head -n 1)"
     fi
     [ -n "$ENV_ROOT" ] && export wizard_comic_root="$ENV_ROOT"
     [ -n "$ENV_PORT" ] && export wizard_port="$ENV_PORT"
+    # 只有明确开启才叠加 IPv6 监听文件（默认只用主文件的 0.0.0.0 绑定）
+    case "$ENV_IPV6" in
+        true|1|yes|on) ENV_IPV6="true" ;;
+        *) ENV_IPV6="false" ;;
+    esac
+    export wizard_ipv6="$ENV_IPV6"
     [ -n "${TRIM_PKGVAR:-}" ] && export TRIM_PKGVAR
     [ -n "${TRIM_APPDEST:-}" ] && export TRIM_APPDEST
-    if ! docker compose -p "$COMPOSE_PROJECT" up -d --force-recreate 2>&1; then
+    if [ "$ENV_IPV6" = "true" ]; then
+        COMPOSE_CMD=(docker compose -p "$COMPOSE_PROJECT" -f docker-compose.yaml -f docker-compose.ipv6.yaml up -d --force-recreate)
+    else
+        COMPOSE_CMD=(docker compose -p "$COMPOSE_PROJECT" up -d --force-recreate)
+    fi
+    if ! "${COMPOSE_CMD[@]}" 2>&1; then
         echo "容器重建失败，将在应用重启时重试" >"${TRIM_TEMP_LOGFILE}"
     else
         # 2.1.7 起改用 Docker 内置 bridge：顺手清理旧版 compose 遗留的自定义网络

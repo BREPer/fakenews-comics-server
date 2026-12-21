@@ -1,0 +1,14 @@
+# 肥牛漫画 IPv6 监听叠加文件（默认不启用）
+#
+# 主文件 docker-compose.yaml 只把端口发布到 IPv4（0.0.0.0），避免 NAS 有公网 IPv6 时
+# 端口直接暴露到公网。只有用户在安装/应用设置向导里主动把「IPv6 访问」设为开启
+# （wizard_ipv6=true）时，cmd/main、cmd/config_callback 才会追加 `-f docker-compose.ipv6.yaml`
+# 叠加本文件，在保留 0.0.0.0 绑定的同时追加 [::]（宿主机所有 IPv6 地址，含公网 IPv6）。
+#
+# 注意：本文件不单独使用，必须与 docker-compose.yaml 一起传给 docker compose。
+# 两个端口条目宿主 IP 不同（0.0.0.0 与 [::]），按 compose 合并规则会同时保留。
+
+services:
+  fakenews-comics:
+    ports:
+      - "[::]:${wizard_port:-2233}:3000"

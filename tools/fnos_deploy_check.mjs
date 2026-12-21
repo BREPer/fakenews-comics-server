@@ -147,6 +147,7 @@ check('D1 app.tgz 可解包', appTarR.status === 0, appTarR.err.slice(0, 120));
 const appFiles = walkFiles(APP);
 for (const f of [
   'docker/docker-compose.yaml',
+  'docker/docker-compose.ipv6.yaml',
   'server-go/Dockerfile',
   'server-go/bin/fakenews-comics-server-linux-amd64',
   'server-go/web-dist/index.html',
@@ -158,7 +159,8 @@ for (const f of [
   if (!appFiles.includes(f)) check(`D1 app.tgz 含 ${f}`, false, '缺失');
 }
 check('D1 app.tgz 含服务端二进制 / 前端产物 / compose / 入口配置',
-  ['docker/docker-compose.yaml', 'server-go/Dockerfile', 'server-go/bin/fakenews-comics-server-linux-amd64',
+  ['docker/docker-compose.yaml', 'docker/docker-compose.ipv6.yaml', 'server-go/Dockerfile',
+    'server-go/bin/fakenews-comics-server-linux-amd64',
     'server-go/web-dist/index.html', 'server-go/web-dist/sw.js', 'ui/config'].every((f) => appFiles.includes(f)),
   `${appFiles.length} 个文件`);
 
@@ -193,8 +195,42 @@ check('D2 compose 显式复用内置 bridge（network_mode: bridge）',
   /^\s{4}network_mode:\s*["']?bridge["']?\s*$/m.test(composeNoComments));
 check('D2 compose 不声明顶层 networks（不额外占用网段）', !/^networks\s*:/m.test(composeNoComments));
 check('D2 compose 服务名/容器名一致', /^\s{2}fakenews-comics:\s*$/m.test(composeNoComments) && /^\s{4}container_name:\s*fakenews-comics\s*$/m.test(composeNoComments));
-check('D2 compose 端口用 ${wizard_port}（缺省 2233）映射 3000',
-  /\$\{wizard_port:-2233\}:3000/.test(composeNoComments));
+check('D2 compose 端口显式只绑 IPv4（0.0.0.0）并映射 3000',
+  /-\s*["']0\.0\.0\.0:\$\{wizard_port:-2233\}:3000["']/.test(composeNoComments));
+check('D2 compose 不残留未指定宿主 IP 的端口映射（会同时绑 IPv6 全接口）',
+  !/-\s*["']\$\{wizard_port:-2233\}:3000["']/.test(composeNoComments));
+
+// IPv6 监听：默认关闭（主文件仅 0.0.0.0），用户主动开启时由脚本叠加 ipv6 文件追加 [::]
+const composeIpv6Path = path.join(APP, 'docker/docker-compose.ipv6.yaml');
+const composeIpv6 = fs.existsSync(composeIpv6Path) ? read(composeIpv6Path) : '';
+const composeIpv6NoComments = composeIpv6.split(/\r?\n/).filter((l) => !/^\s*#/.test(l)).join('\n');
+check('D2 提供 IPv6 叠加文件（仅追加 [::] 绑定）',
+  /-\s*["']\[::\]:\$\{wizard_port:-2233\}:3000["']/.test(composeIpv6NoComments) &&
+  !/0\.0\.0\.0:/.test(composeIpv6NoComments));
+check('D2 IPv6 叠加文件不单独定义服务（只覆盖 ports）',
+  /^\s{2}fakenews-comics:\s*$/m.test(composeIpv6NoComments) && !/^\s*image\s*:/m.test(composeIpv6NoComments));
+const mainSrcV6 = read(path.join(PKG, 'cmd/main'));
+check('D2 cmd/main 仅当 wizard_ipv6=true 才叠加 ipv6 文件',
+  /compose_up\(\)/.test(mainSrcV6) && /docker-compose\.ipv6\.yaml/.test(mainSrcV6) &&
+  /W_IPV6.*=.*"true"/.test(mainSrcV6));
+check('D2 cmd/main 检测并重建旧版 IPv6 监听容器（自愈回仅 IPv4）',
+  mainSrcV6.includes('NetworkSettings.Ports') && mainSrcV6.includes('container_published_ipv6'));
+check('D2 config_callback 支持切换 IPv6（叠加/不叠加 ipv6 文件）',
+  /docker-compose\.ipv6\.yaml/.test(read(path.join(PKG, 'cmd/config_callback'))));
+
+// 向导里的 IPv6 开关：默认关闭 + 明确风险提示
+const wInstall = JSON.parse(read(path.join(PKG, 'wizard/install')));
+const wConfig = JSON.parse(read(path.join(PKG, 'wizard/config')));
+const flatItems = (w) => w.flatMap((s) => s.items ?? []);
+const ipv6Field = (w) => flatItems(w).find((it) => it.field === 'wizard_ipv6');
+const ipv6Text = (w) => flatItems(w).map((it) => `${it.helpText ?? ''}${it.label ?? ''}`).join('\n');
+check('D2 安装/配置向导提供 wizard_ipv6 开关（默认 false）',
+  ipv6Field(wInstall)?.type === 'switch' && ipv6Field(wInstall)?.initValue === 'false' &&
+  ipv6Field(wConfig)?.type === 'switch' && ipv6Field(wConfig)?.initValue === 'false',
+  JSON.stringify(ipv6Field(wInstall)));
+check('D2 向导写明开启 IPv6 的安全风险（公网暴露 / 未授权访问）',
+  ['公网', '风险'].every((k) => ipv6Text(wInstall).includes(k)) &&
+  ['公网', '风险'].every((k) => ipv6Text(wConfig).includes(k)));
 check('D2 compose 漫画目录用 ${wizard_comic_root} 只读挂载',
   /\$\{wizard_comic_root:-\/comics\}:\/comics:ro/.test(composeNoComments));
 check('D2 compose 数据目录挂载用 ${TRIM_PKGVAR}',
@@ -348,6 +384,8 @@ check('D3 .env 写入向导的漫画目录与端口',
   e1.wizard_comic_root === '/mnt/comics' && e1.wizard_port === '2299' &&
   e2.wizard_comic_root === '/mnt/comics' && e2.wizard_port === '2299', JSON.stringify(e1));
 check('D3 .env 写入 TRIM_PKGVAR 与 TZ', e1.TRIM_PKGVAR === msys(VARDIR) && !!e1.TZ);
+check('D3 未开启 IPv6 时 .env 落 wizard_ipv6=false', e1.wizard_ipv6 === 'false' && e2.wizard_ipv6 === 'false',
+  `root=${e1.wizard_ipv6} docker=${e2.wizard_ipv6}`);
 check('D3 install_callback 预建 data/db 与 data/cache',
   fs.existsSync(path.join(VARDIR, 'data/db')) && fs.existsSync(path.join(VARDIR, 'data/cache')));
 
@@ -368,6 +406,10 @@ check('D3 compose up 由 cmd/main 在 docker/ 目录下发',
   upLogs1.length === 1 && /docker$/.test(posix(upLogs1[0].cwd ?? '')),
   `调用 ${upLogs1.length} 次 cwd=${posix(upLogs1[0]?.cwd ?? '')}`);
 check('D3 全新安装不做无谓的 --force-recreate', upLogs1[0]?.forceRecreate === false);
+check('D3 全新安装默认仅监听 IPv4（未发布 [::]）',
+  s.container?.publishedIPv6 === false && upLogs1[0]?.publishedIPv6 === false &&
+  !(upLogs1[0]?.files ?? []).some((f) => /ipv6/.test(f)),
+  `publishedIPv6=${s.container?.publishedIPv6} files=${JSON.stringify(upLogs1[0]?.files)}`);
 
 // --- 幂等：再次 status 不应重复 compose up ---
 const upBefore = s.composeUpCalls;
@@ -406,6 +448,9 @@ check('D4 配置回调强制重建容器并切到新挂载源',
   s.container?.mountSource === '/mnt/comics2' && s.forceRecreateCalls === 1 && s.container?.networkMode === 'bridge',
   `mount=${s.container?.mountSource} recreate=${s.forceRecreateCalls} net=${s.container?.networkMode}`);
 check('D4 重建后仍无自定义网络', (s.networks ?? []).length === 0, JSON.stringify(s.networks));
+check('D4 未传 wizard_ipv6 时保留默认关闭（不误开启 IPv6）',
+  e1b.wizard_ipv6 === 'false' && e2b.wizard_ipv6 === 'false' && s.container?.publishedIPv6 === false,
+  `env=${e1b.wizard_ipv6} publishedIPv6=${s.container?.publishedIPv6}`);
 
 /* ---------------- 旧版升级 ---------------- */
 section('D5 旧版升级（upgrade_init / upgrade_callback / 网络与挂载自愈）');
@@ -436,6 +481,9 @@ check('D5 upgrade_callback 保留既有目录/端口不被冲回默认',
   codeOf(uc) === 0 && e1c.wizard_comic_root === '/mnt/comics2' && e1c.wizard_port === '2300' &&
   e2c.wizard_comic_root === '/mnt/comics2' && e2c.wizard_port === '2300',
   `root=${e1c.wizard_comic_root} port=${e1c.wizard_port}`);
+check('D5 upgrade_callback 为旧版本补写 wizard_ipv6=false（默认仅 IPv4）',
+  e1c.wizard_ipv6 === 'false' && e2c.wizard_ipv6 === 'false',
+  `root=${e1c.wizard_ipv6} docker=${e2c.wizard_ipv6}`);
 
 clearLog();
 const stUp = mainAction('status');
@@ -508,6 +556,83 @@ const e2d = parseEnvFile(envDocker);
 check('D5 upgrade_callback 迁移旧键 COMIC_ROOT/APP_PORT',
   codeOf(uc2) === 0 && e2d.wizard_comic_root === '/mnt/old-legacy' && e2d.wizard_port === '2288',
   `root=${e2d.wizard_comic_root} port=${e2d.wizard_port}`);
+
+/* ---------------- IPv6 监听：默认关闭 + 主动开启 + 旧容器自愈 ---------------- */
+section('D5b IPv6 监听默认关闭（审核项）与用户主动开启');
+// 模拟 2.1.7 容器：端口映射未指定宿主 IP，Docker 同时发布 0.0.0.0 与 [::]
+writeState({
+  container: {
+    id: 'legacy-cid-v6', running: true, networkMode: 'bridge',
+    mountSource: '/mnt/comics2', hostPort: '2300', publishedIPv6: true,
+    composeFiles: [], project: 'fakenews-comics', composeCwd: posix(path.join(DEPLOY, 'docker')),
+  },
+  networks: [],
+  composeUpCalls: 0,
+  forceRecreateCalls: 0,
+});
+clearLog();
+const stV6Heal = mainAction('status');
+s = readState();
+const healLogs = readLog().filter((l) => l.effect === 'compose-up');
+check('D5b 旧版 IPv6 公网监听容器在 status 时被自愈重建为仅 IPv4',
+  codeOf(stV6Heal) === 0 && s.forceRecreateCalls === 1 && s.container?.publishedIPv6 === false,
+  `exit=${codeOf(stV6Heal)} recreate=${s.forceRecreateCalls} publishedIPv6=${s.container?.publishedIPv6}`);
+check('D5b 自愈重建不叠加 ipv6 文件',
+  healLogs.length === 1 && !(healLogs[0].files ?? []).some((f) => /ipv6/.test(f)),
+  JSON.stringify(healLogs[0]?.files));
+
+const recreateAfterV6Heal = s.forceRecreateCalls;
+const stV6Idem = mainAction('status');
+s = readState();
+check('D5b 已仅 IPv4 时再次 status 不重建',
+  codeOf(stV6Idem) === 0 && s.forceRecreateCalls === recreateAfterV6Heal,
+  `recreate=${s.forceRecreateCalls}`);
+
+// 用户在配置向导主动开启 IPv6
+clearLog();
+const ccV6On = lifecycle('cmd/config_callback', {
+  wizard_port: '2300', wizard_comic_root: '/mnt/comics2', wizard_ipv6: 'true',
+});
+s = readState();
+const eOn = parseEnvFile(envDocker);
+const onLogs = readLog().filter((l) => l.effect === 'compose-up');
+check('D5b 配置向导开启 IPv6：.env 写 wizard_ipv6=true 且叠加 ipv6 文件重建',
+  codeOf(ccV6On) === 0 && eOn.wizard_ipv6 === 'true' && s.container?.publishedIPv6 === true &&
+  (onLogs[0]?.files ?? []).includes('docker-compose.yaml') &&
+  (onLogs[0]?.files ?? []).includes('docker-compose.ipv6.yaml'),
+  `exit=${codeOf(ccV6On)} env=${eOn.wizard_ipv6} files=${JSON.stringify(onLogs[0]?.files)}`);
+check('D5b 开启后 inspect 同时含 IPv4 与 IPv6 绑定',
+  onLogs[0]?.publishedIPv6 === true && s.container?.hostPort === '2300');
+
+// 开启状态下的主脚本幂等：环境变量 wizard_ipv6=true，容器已有 [::] → 不重建
+const recreateAfterOn = s.forceRecreateCalls;
+const stV6On = mainAction('status', { wizard_port: '2300', wizard_comic_root: '/mnt/comics2', wizard_ipv6: 'true' });
+s = readState();
+check('D5b IPv6 已开启且容器匹配时 status 不重建',
+  codeOf(stV6On) === 0 && s.forceRecreateCalls === recreateAfterOn && s.container?.publishedIPv6 === true,
+  `exit=${codeOf(stV6On)} recreate=${s.forceRecreateCalls}`);
+
+// 只从 .env 读取 wizard_ipv6=true（升级后 fnOS 未注入该变量时）也能保持一致
+writeState({ ...s, container: { ...s.container, publishedIPv6: false }, forceRecreateCalls: 0 });
+clearLog();
+const stV6Env = mainAction('status', { wizard_port: '2300', wizard_comic_root: '/mnt/comics2' });
+s = readState();
+check('D5b 向导环境未注入时按 .env 的 wizard_ipv6=true 恢复 IPv6 监听',
+  codeOf(stV6Env) === 0 && s.forceRecreateCalls === 1 && s.container?.publishedIPv6 === true,
+  `exit=${codeOf(stV6Env)} recreate=${s.forceRecreateCalls} publishedIPv6=${s.container?.publishedIPv6}`);
+
+// 用户主动关闭 IPv6
+clearLog();
+const ccV6Off = lifecycle('cmd/config_callback', {
+  wizard_port: '2300', wizard_comic_root: '/mnt/comics2', wizard_ipv6: 'false',
+});
+s = readState();
+const eOff = parseEnvFile(envDocker);
+const offLogs = readLog().filter((l) => l.effect === 'compose-up');
+check('D5b 配置向导关闭 IPv6：.env 写 false 且重建回仅 IPv4',
+  codeOf(ccV6Off) === 0 && eOff.wizard_ipv6 === 'false' && s.container?.publishedIPv6 === false &&
+  !(offLogs[0]?.files ?? []).some((f) => /ipv6/.test(f)),
+  `exit=${codeOf(ccV6Off)} env=${eOff.wizard_ipv6} publishedIPv6=${s.container?.publishedIPv6}`);
 
 /* ---------------- 卸载 ---------------- */
 section('D6 卸载（uninstall_init / uninstall_callback）');

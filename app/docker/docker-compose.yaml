@@ -11,6 +11,7 @@
 #   3. 其余 TRIM_* / TZ 由 fnOS 运行时提供，均带缺省值兜底。
 #   wizard_port        宿主机端口（缺省 2233）
 #   wizard_comic_root  宿主机漫画目录（只读挂载到容器内 /comics；缺省 /comics）
+#   wizard_ipv6        是否同时监听 IPv6（缺省 false = 仅 IPv4；见 docker-compose.ipv6.yaml）
 #   TRIM_PKGVAR        应用运行时数据目录（缺省 /var/lib/fakenews-comics）
 
 services:
@@ -29,8 +30,12 @@ services:
       dockerfile: Dockerfile
     image: fakenews-comics:latest
     ports:
-      # 宿主机端口来自安装向导（字段 wizard_port，缺省回退 2233），容器内固定 3000
-      - "${wizard_port:-2233}:3000"
+      # 宿主机端口来自安装向导（字段 wizard_port，缺省回退 2233），容器内固定 3000。
+      # 必须显式写 0.0.0.0：不写宿主 IP 时 Docker 会同时绑定 0.0.0.0 与 [::]（IPv6 全接口），
+      # NAS 有公网 IPv6 时端口直接暴露到公网 —— fnOS 审核明确要求默认关闭 IPv6 监听（2.1.8）。
+      # 用户确实需要 IPv6 时在安装/应用设置向导里开启 wizard_ipv6，由脚本叠加
+      # docker-compose.ipv6.yaml 追加 [::] 绑定（默认关闭，开启前有明确风险提示）。
+      - "0.0.0.0:${wizard_port:-2233}:3000"
     environment:
       # 容器内固定：服务端只认识容器内路径 /comics 与监听端口 3000
       APP_PORT: "3000"

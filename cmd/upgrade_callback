@@ -3,6 +3,7 @@
 # 数据库结构迁移由服务端启动时自动执行（db/migrations），此处无需处理。
 # 补写/刷新 .env（升级流程不会重跑 install_callback），供手动 compose / cmd/main 重建使用；
 # 同时把旧版键名 COMIC_ROOT / APP_PORT（<=2.1.2）迁移成 wizard_comic_root / wizard_port。
+# 2.1.8 起新增 wizard_ipv6（默认 false = 仅监听 IPv4）；升级时保留既有值，没有则写 false。
 #
 # 升级不重新走安装向导（没有 wizard/upgrade 文件），环境里通常拿不到向导字段。
 # 取值优先级：本次向导字段（wizard_*）> 旧字段名（COMIC_ROOT / APP_PORT）>
@@ -16,6 +17,7 @@ ROOT_ENV_FILE="${TRIM_APPDEST}/.env"
 
 OLD_ROOT=""
 OLD_PORT=""
+OLD_IPV6=""
 for f in "${ENV_FILE}" "${ROOT_ENV_FILE}"; do
     [ -f "$f" ] || continue
     if [ -z "${OLD_ROOT}" ]; then
@@ -26,9 +28,18 @@ for f in "${ENV_FILE}" "${ROOT_ENV_FILE}"; do
         OLD_PORT="$(sed -n 's/^wizard_port=//p' "$f" | head -n 1)"
         [ -z "${OLD_PORT}" ] && OLD_PORT="$(sed -n 's/^APP_PORT=//p' "$f" | head -n 1)"
     fi
+    if [ -z "${OLD_IPV6}" ]; then
+        OLD_IPV6="$(sed -n 's/^wizard_ipv6=//p' "$f" | head -n 1)"
+    fi
 done
 ROOT_VAL="${wizard_comic_root:-${COMIC_ROOT:-${OLD_ROOT:-/comics}}}"
 PORT_VAL="${wizard_port:-${APP_PORT:-${OLD_PORT:-2233}}}"
+# IPv6 开关：保留用户既有选择；旧版本没有该键时默认 false（仅 IPv4）。
+IPV6_RAW="${wizard_ipv6:-${OLD_IPV6:-false}}"
+case "$(printf '%s' "${IPV6_RAW}" | tr 'A-Z' 'a-z')" in
+    true|1|yes|on) IPV6_VAL="true" ;;
+    *) IPV6_VAL="false" ;;
+esac
 TZ_VAL="${TZ:-$(cat /etc/timezone 2>/dev/null || echo 'Asia/Shanghai')}"
 
 write_env() {
@@ -36,6 +47,7 @@ write_env() {
         echo "# 由升级回调自动生成，请勿手改；修改漫画目录/端口请在应用设置页操作"
         echo "wizard_comic_root=${ROOT_VAL}"
         echo "wizard_port=${PORT_VAL}"
+        echo "wizard_ipv6=${IPV6_VAL}"
         echo "TRIM_PKGVAR=${TRIM_PKGVAR}"
         echo "TZ=${TZ_VAL}"
     } >"$1" 2>/dev/null
