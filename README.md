@@ -128,7 +128,7 @@ node tools/e2e_live.mjs          # 需要 Edge；--no-browser 可跳过浏览器
 **从部署到使用的全流程校验**（发布前建议照跑）：
 
 ```bash
-node tools/fnos_deploy_check.mjs # 部署层：fpk 清单/签名/产物、compose 网络、cmd/* 安装/升级自愈/卸载（mock docker），90 条断言
+node tools/fnos_deploy_check.mjs # 部署层：fpk 清单/签名/产物、compose 网络、cmd/* 安装/升级自愈/卸载（mock docker），110 条断言
 node tools/full_flow_check.mjs   # 使用层：全新实例默认门禁 → 首次设号 → 全功能旅程 → 重启 → 旧数据升级兼容，131 条断言
 ```
 

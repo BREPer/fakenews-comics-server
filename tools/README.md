@@ -16,7 +16,7 @@
 | `api_fuzz.mjs` | 参数/边界/越权 fuzz，校验错误码与信封一致性 |
 | `auth_flow_check.py` | 单账号门禁：登录、限流、Cookie、退出 |
 | `e2e_live.mjs` | 实机功能测试：真浏览器走完整用户旅程 + 重启持久化 + 只读库反证（104 条） |
-| `fnos_deploy_check.mjs` | 部署层全流程：fpk 清单/签名/产物、compose 网络、cmd/* 安装/配置/升级自愈/卸载（mock docker，90 条） |
+| `fnos_deploy_check.mjs` | 部署层全流程：fpk 清单/签名/产物、compose 网络、cmd/* 安装/配置/升级自愈/卸载（mock docker，110 条） |
 | `full_flow_check.mjs` | 使用层全流程：全新实例默认门禁 → 首次设号 → 全功能 → 重启持久化 → 旧数据升级兼容（131 条） |
 | `journey_test.mjs` | 用户旅程冒烟（比 `e2e_live` 轻） |
 
